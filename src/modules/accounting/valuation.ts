@@ -1,4 +1,4 @@
-import { query } from "@/lib/db/neon";
+import { withTransaction } from "@/lib/db/neon";
 import { fetchSolanaTokenPrices } from "@/providers/dexscreener";
 import {
   decimalAdd, decimalCompare, decimalMax, decimalMul, decimalSub,
@@ -15,6 +15,29 @@ export type PortfolioValuation = {
   warnings: string[];
 };
 
+type PositionPriceUpdate = {
+  mint: string;
+  price_usd: string;
+  source: string;
+  observed_at: string;
+  unrealized_pnl_usd: string;
+};
+
+type TokenMetadataUpdate = {
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  source: string;
+  updated_at: string;
+};
+
+type TokenPriceInsert = {
+  mint: string;
+  observed_at: string;
+  price_usd: string;
+  source: string;
+};
+
 export async function valueWalletPortfolio(
   walletId: string,
   positions: PositionResult[],
@@ -29,6 +52,10 @@ export async function valueWalletPortfolio(
   let unknownBasisQuantity = "0";
   let unpricedPositionCount = 0;
 
+  const positionUpdates: PositionPriceUpdate[] = [];
+  const metadataUpdates: TokenMetadataUpdate[] = [];
+  const priceInserts: TokenPriceInsert[] = [];
+
   for (const position of open) {
     knownCostBasisUsd = decimalAdd(knownCostBasisUsd, position.knownCostBasisUsd);
     unknownBasisQuantity = decimalAdd(unknownBasisQuantity, position.unknownBasisQuantity);
@@ -37,49 +64,41 @@ export async function valueWalletPortfolio(
     if (!price) {
       unpricedPositionCount += 1;
       warnings.push(`Missing market price: ${position.mint}`);
-      await query(
-        `update public.trading_positions
-         set current_price_usd = null, current_price_source = null,
-             current_price_observed_at = null, unrealized_pnl_usd = null
-         where wallet_id = $1 and mint = $2`,
-        [walletId, position.mint],
-      );
+      // Keep the last successfully observed mark. A provider timeout or missing
+      // pool is not evidence that the previously stored price was invalid.
+      // The API marks that last mark stale using current_price_observed_at.
       continue;
     }
 
-    const marketValue = decimalMul(position.quantity, String(price.priceUsd));
+    const marketValue = decimalMul(position.quantity, price.priceUsd);
     const knownQuantity = decimalMax("0", decimalSub(position.quantity, position.unknownBasisQuantity));
     const unrealized = decimalSub(
-      decimalMul(knownQuantity, String(price.priceUsd)),
+      decimalMul(knownQuantity, price.priceUsd),
       position.knownCostBasisUsd,
     );
     totalValueUsd = decimalAdd(totalValueUsd, marketValue);
     unrealizedPnlUsd = decimalAdd(unrealizedPnlUsd, unrealized);
 
-    await query(
-      `update public.trading_positions
-       set current_price_usd = $3, current_price_source = $4,
-           current_price_observed_at = $5, unrealized_pnl_usd = $6,
-           updated_at = now()
-       where wallet_id = $1 and mint = $2`,
-      [walletId, position.mint, String(price.priceUsd), price.source, price.observedAt, unrealized],
-    );
-
-    await query(
-      `insert into public.token_metadata(mint, symbol, name, source, updated_at)
-       values ($1, $2, $3, $4, $5)
-       on conflict (mint) do update set
-         symbol = excluded.symbol, name = excluded.name,
-         source = excluded.source, updated_at = excluded.updated_at`,
-      [price.mint, price.symbol, price.name, price.source, observedAt],
-    );
-
-    await query(
-      `insert into public.token_prices(mint, observed_at, price_usd, source, granularity_seconds)
-       values ($1, $2, $3, $4, 0)
-       on conflict (mint, observed_at, source) do update set price_usd = excluded.price_usd`,
-      [price.mint, price.observedAt, String(price.priceUsd), price.source],
-    );
+    positionUpdates.push({
+      mint: position.mint,
+      price_usd: price.priceUsd,
+      source: price.source,
+      observed_at: price.observedAt,
+      unrealized_pnl_usd: unrealized,
+    });
+    metadataUpdates.push({
+      mint: price.mint,
+      symbol: price.symbol,
+      name: price.name,
+      source: price.source,
+      updated_at: observedAt,
+    });
+    priceInserts.push({
+      mint: price.mint,
+      observed_at: price.observedAt,
+      price_usd: price.priceUsd,
+      source: price.source,
+    });
 
     if (decimalCompare(position.unknownBasisQuantity, "0") > 0) {
       warnings.push(`Unknown acquisition cost: ${position.mint}`);
@@ -90,43 +109,93 @@ export async function valueWalletPortfolio(
     ? "unavailable"
     : unpricedPositionCount === 0 ? "complete" : prices.size === 0 ? "unavailable" : "partial";
   const snapshotDay = observedAt.slice(0, 10);
-  await query(
-    `insert into public.portfolio_snapshots(
-       wallet_id, captured_at, snapshot_day, total_value_usd, realized_pnl_usd,
-       unrealized_pnl_usd, known_cost_basis_usd, unknown_basis_quantity,
-       unpriced_position_count, valuation_status, source_version, metadata
-     )
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
-     on conflict (wallet_id, snapshot_day) do update set
-       captured_at = excluded.captured_at,
-       total_value_usd = excluded.total_value_usd,
-       realized_pnl_usd = excluded.realized_pnl_usd,
-       unrealized_pnl_usd = excluded.unrealized_pnl_usd,
-       known_cost_basis_usd = excluded.known_cost_basis_usd,
-       unknown_basis_quantity = excluded.unknown_basis_quantity,
-       unpriced_position_count = excluded.unpriced_position_count,
-       valuation_status = excluded.valuation_status,
-       source_version = excluded.source_version,
-       metadata = excluded.metadata`,
-    [
-      walletId, observedAt, snapshotDay,
-      open.length === 0 || prices.size === 0 ? null : totalValueUsd,
-      realizedPnlUsd,
-      open.length === 0 || prices.size === 0 ? null : unrealizedPnlUsd,
-      knownCostBasisUsd, unknownBasisQuantity, unpricedPositionCount,
-      valuationStatus, "portfolio-valuation-v2-decimal",
-      JSON.stringify({
-        priceProvider: "dexscreener",
-        pricedPositions: prices.size,
-        totalOpenPositions: open.length,
-        warnings,
-      }),
-    ],
-  );
+  const snapshotTotalValue = open.length === 0 || prices.size === 0 ? null : totalValueUsd;
+  const snapshotUnrealizedPnl = open.length === 0 || prices.size === 0 ? null : unrealizedPnlUsd;
+
+  // Persist all marks, token metadata, market observations and the snapshot
+  // atomically. Batch writes avoid three network round-trips per open position.
+  await withTransaction(async (client) => {
+    if (positionUpdates.length > 0) {
+      await client.query(
+        `update public.trading_positions p
+         set current_price_usd = x.price_usd,
+             current_price_source = x.source,
+             current_price_observed_at = x.observed_at,
+             unrealized_pnl_usd = x.unrealized_pnl_usd,
+             updated_at = now()
+         from jsonb_to_recordset($2::jsonb) as x(
+           mint text, price_usd numeric, source text,
+           observed_at timestamptz, unrealized_pnl_usd numeric
+         )
+         where p.wallet_id = $1 and p.mint = x.mint`,
+        [walletId, JSON.stringify(positionUpdates)],
+      );
+
+      await client.query(
+        `insert into public.token_metadata(mint, symbol, name, source, updated_at)
+         select x.mint, x.symbol, x.name, x.source, x.updated_at
+         from jsonb_to_recordset($1::jsonb) as x(
+           mint text, symbol text, name text, source text, updated_at timestamptz
+         )
+         on conflict (mint) do update set
+           symbol = coalesce(excluded.symbol, public.token_metadata.symbol),
+           name = coalesce(excluded.name, public.token_metadata.name),
+           source = excluded.source,
+           updated_at = excluded.updated_at`,
+        [JSON.stringify(metadataUpdates)],
+      );
+
+      await client.query(
+        `insert into public.token_prices(mint, observed_at, price_usd, source, granularity_seconds)
+         select x.mint, x.observed_at, x.price_usd, x.source, 0
+         from jsonb_to_recordset($1::jsonb) as x(
+           mint text, observed_at timestamptz, price_usd numeric, source text
+         )
+         on conflict (mint, observed_at, source) do update
+           set price_usd = excluded.price_usd`,
+        [JSON.stringify(priceInserts)],
+      );
+    }
+
+    await client.query(
+      `insert into public.portfolio_snapshots(
+         wallet_id, captured_at, snapshot_day, total_value_usd, realized_pnl_usd,
+         unrealized_pnl_usd, known_cost_basis_usd, unknown_basis_quantity,
+         unpriced_position_count, valuation_status, source_version, metadata
+       )
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
+       on conflict (wallet_id, snapshot_day) do update set
+         captured_at = excluded.captured_at,
+         total_value_usd = excluded.total_value_usd,
+         realized_pnl_usd = excluded.realized_pnl_usd,
+         unrealized_pnl_usd = excluded.unrealized_pnl_usd,
+         known_cost_basis_usd = excluded.known_cost_basis_usd,
+         unknown_basis_quantity = excluded.unknown_basis_quantity,
+         unpriced_position_count = excluded.unpriced_position_count,
+         valuation_status = excluded.valuation_status,
+         source_version = excluded.source_version,
+         metadata = excluded.metadata`,
+      [
+        walletId, observedAt, snapshotDay,
+        snapshotTotalValue,
+        realizedPnlUsd,
+        snapshotUnrealizedPnl,
+        knownCostBasisUsd, unknownBasisQuantity, unpricedPositionCount,
+        valuationStatus, "portfolio-valuation-v3-batched",
+        JSON.stringify({
+          priceProvider: "dexscreener",
+          pricedPositions: prices.size,
+          totalOpenPositions: open.length,
+          warnings,
+          quoteTimestampSemantics: "provider-fetch-time",
+        }),
+      ],
+    );
+  });
 
   return {
-    totalValueUsd: open.length === 0 || prices.size === 0 ? null : totalValueUsd,
-    unrealizedPnlUsd: open.length === 0 || prices.size === 0 ? null : unrealizedPnlUsd,
+    totalValueUsd: snapshotTotalValue,
+    unrealizedPnlUsd: snapshotUnrealizedPnl,
     knownCostBasisUsd,
     unknownBasisQuantity,
     unpricedPositionCount,
