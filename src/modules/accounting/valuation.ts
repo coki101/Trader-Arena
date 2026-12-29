@@ -89,9 +89,9 @@ export async function valueWalletPortfolio(
     wallet_id: walletId,
     captured_at: observedAt,
     snapshot_day: snapshotDay,
-    total_value_usd: open.length === 0 ? null : totalValueUsd,
+    total_value_usd: open.length === 0 || prices.size === 0 ? null : totalValueUsd,
     realized_pnl_usd: realizedPnlUsd,
-    unrealized_pnl_usd: open.length === 0 ? null : unrealizedPnlUsd,
+    unrealized_pnl_usd: open.length === 0 || prices.size === 0 ? null : unrealizedPnlUsd,
     known_cost_basis_usd: knownCostBasisUsd,
     unknown_basis_quantity: unknownBasisQuantity,
     unpriced_position_count: unpricedPositionCount,
@@ -110,8 +110,8 @@ export async function valueWalletPortfolio(
   if (snapshotError) throw new Error(`Could not persist portfolio snapshot: ${snapshotError.message}`);
 
   return {
-    totalValueUsd: open.length === 0 ? null : totalValueUsd,
-    unrealizedPnlUsd: open.length === 0 ? null : unrealizedPnlUsd,
+    totalValueUsd: open.length === 0 || prices.size === 0 ? null : totalValueUsd,
+    unrealizedPnlUsd: open.length === 0 || prices.size === 0 ? null : unrealizedPnlUsd,
     knownCostBasisUsd,
     unknownBasisQuantity,
     unpricedPositionCount,

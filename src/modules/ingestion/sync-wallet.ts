@@ -104,42 +104,25 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     coverageRatio: accountingHistoryComplete ? fifo.coverageRatio : 0,
   });
 
-  const { error: deletePositionsError } = await db
-    .from("trading_positions").delete().eq("wallet_id", walletId);
-  if (deletePositionsError) throw new Error(deletePositionsError.message);
-
   const positions = fifo.positions.filter((position) => position.quantity > 1e-10);
-  if (positions.length) {
-    const { error: positionError } = await db.from("trading_positions").insert(
-      positions.map((position) => ({
-        wallet_id: walletId,
-        mint: position.mint,
-        quantity: position.quantity,
-        known_cost_basis_usd: position.knownCostBasisUsd,
-        unknown_basis_quantity: position.unknownBasisQuantity,
-        realized_pnl_usd: position.realizedPnlUsd,
-      })),
-    );
-    if (positionError) throw new Error(positionError.message);
-  }
-
-  const { error: deleteLotsError } = await db
-    .from("position_lots").delete().eq("wallet_id", walletId);
-  if (deleteLotsError) throw new Error(deleteLotsError.message);
-
-  if (fifo.openLots.length) {
-    const { error: lotError } = await db.from("position_lots").insert(
-      fifo.openLots.map((lot) => ({
-        wallet_id: walletId,
-        mint: lot.mint,
-        source_signature: lot.signature,
-        acquired_at: new Date(lot.acquiredAt).toISOString(),
-        remaining_quantity: lot.remainingQty,
-        unit_cost_usd: lot.unitCostUsd,
-      })),
-    );
-    if (lotError) throw new Error(lotError.message);
-  }
+  const { error: replaceError } = await db.rpc("replace_wallet_accounting", {
+    p_wallet_id: walletId,
+    p_positions: positions.map((position) => ({
+      mint: position.mint,
+      quantity: position.quantity,
+      known_cost_basis_usd: position.knownCostBasisUsd,
+      unknown_basis_quantity: position.unknownBasisQuantity,
+      realized_pnl_usd: position.realizedPnlUsd,
+    })),
+    p_lots: fifo.openLots.map((lot) => ({
+      mint: lot.mint,
+      source_signature: lot.signature,
+      acquired_at: new Date(lot.acquiredAt).toISOString(),
+      remaining_quantity: lot.remainingQty,
+      unit_cost_usd: lot.unitCostUsd,
+    })),
+  });
+  if (replaceError) throw new Error(`Could not atomically replace wallet accounting state: ${replaceError.message}`);
 
   const scoreReason = (unsupportedSwapCount ?? 0) > 0
     ? `Accounting excludes ${unsupportedSwapCount} token-to-token or multi-leg swap events; wallet is not rankable yet.`

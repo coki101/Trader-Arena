@@ -38,3 +38,55 @@ create index if not exists idx_accounting_reconciliation_wallet_time
 
 alter table public.accounting_reconciliation enable row level security;
 -- Deliberately no client policies: reconciliation records are server-only.
+
+
+-- Replace positions and FIFO lots atomically so a failed replay cannot leave a
+-- wallet with a partially deleted accounting state.
+create or replace function public.replace_wallet_accounting(
+  p_wallet_id uuid,
+  p_positions jsonb,
+  p_lots jsonb
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  delete from public.trading_positions where wallet_id = p_wallet_id;
+  delete from public.position_lots where wallet_id = p_wallet_id;
+
+  insert into public.trading_positions (
+    wallet_id, mint, quantity, known_cost_basis_usd,
+    unknown_basis_quantity, realized_pnl_usd
+  )
+  select
+    p_wallet_id, x.mint, x.quantity, x.known_cost_basis_usd,
+    x.unknown_basis_quantity, x.realized_pnl_usd
+  from jsonb_to_recordset(coalesce(p_positions, '[]'::jsonb)) as x(
+    mint text,
+    quantity numeric,
+    known_cost_basis_usd numeric,
+    unknown_basis_quantity numeric,
+    realized_pnl_usd numeric
+  );
+
+  insert into public.position_lots (
+    wallet_id, mint, source_signature, acquired_at,
+    remaining_quantity, unit_cost_usd
+  )
+  select
+    p_wallet_id, x.mint, x.source_signature, x.acquired_at,
+    x.remaining_quantity, x.unit_cost_usd
+  from jsonb_to_recordset(coalesce(p_lots, '[]'::jsonb)) as x(
+    mint text,
+    source_signature text,
+    acquired_at timestamptz,
+    remaining_quantity numeric,
+    unit_cost_usd numeric
+  );
+end;
+$$;
+
+revoke all on function public.replace_wallet_accounting(uuid, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function public.replace_wallet_accounting(uuid, jsonb, jsonb) to service_role;
