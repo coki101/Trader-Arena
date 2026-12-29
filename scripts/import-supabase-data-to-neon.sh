@@ -11,14 +11,34 @@ for command in pg_dump pg_restore psql; do
   }
 done
 
-echo "Checking that the Neon target schema has no existing application data..."
-existing="$(psql "$DATABASE_URL_UNPOOLED" -X -A -t -v ON_ERROR_STOP=1 \
-  -c "select (select count(*) from public.profiles) + (select count(*) from public.tracked_wallets)")"
-if [[ "${existing//[[:space:]]/}" != "0" ]]; then
-  echo "Refusing to import over existing Neon profiles or tracked wallets." >&2
-  echo "Take a backup and use a reviewed reconciliation plan instead." >&2
-  exit 1
-fi
+echo "Checking that every Neon public table (except the migration ledger) is empty..."
+psql "$DATABASE_URL_UNPOOLED" -X -v ON_ERROR_STOP=1 <<'SQL'
+DO $
+DECLARE
+  target_table record;
+  contains_rows boolean;
+BEGIN
+  FOR target_table IN
+    SELECT tablename
+    FROM pg_tables
+    WHERE schemaname = 'public'
+      AND tablename <> 'schema_migrations'
+  LOOP
+    EXECUTE format(
+      'SELECT EXISTS (SELECT 1 FROM %I.%I LIMIT 1)',
+      'public',
+      target_table.tablename
+    ) INTO contains_rows;
+
+    IF contains_rows THEN
+      RAISE EXCEPTION
+        'Refusing legacy import: public.% is not empty. Back up the target and use a reviewed reconciliation plan.',
+        target_table.tablename;
+    END IF;
+  END LOOP;
+END
+$;
+SQL
 
 dump_file="$(mktemp -t trader-arena-supabase-data.XXXXXX.dump)"
 cleanup() {
