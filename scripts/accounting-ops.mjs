@@ -409,7 +409,7 @@ function solscanTokenDelta(data, owner, mint) {
     const pre = String(entry.pre_balance ?? "0");
     const post = String(entry.post_balance ?? "0");
     const scale = Number(entry.decimals);
-    if (!/^\\d+$/.test(pre) || !/^\\d+$/.test(post) ||
+    if (!/^\d+$/.test(pre) || !/^\d+$/.test(post) ||
         !Number.isInteger(scale) || scale < 0 || scale > 18) return null;
     if (decimals !== null && decimals !== scale) return null;
     decimals = scale;
@@ -419,7 +419,7 @@ function solscanTokenDelta(data, owner, mint) {
   return found ? { raw, decimals } : null;
 }
 
-function solscanFeeLamports(data) {
+function parseSolscanFeeLamports(data) {
   const fee = data?.fee;
   if (typeof fee !== "number" || !Number.isSafeInteger(fee) || fee < 0) return null;
   return BigInt(fee);
@@ -460,7 +460,7 @@ async function verifyChain() {
         status: "inconclusive",
         buySignature: match.buy_signature,
         sellSignature: match.sell_signature,
-        reason: "One or more FIFO match amounts are missing or exceed 18-decimal precision.",
+        reason: "One or more FIFO match amounts are missing or exceed the 24-decimal unit-cost precision.",
       };
     }
     const scale = 10n ** 24n;
@@ -496,7 +496,7 @@ async function verifyChain() {
     const event = events[index];
     const owner = walletById.get(event.wallet_id);
     if (!owner) {
-      results.push({ signature: event.signature, status: "inconclusive", reason: "Tracked wallet address is missing." });
+      results.push({ signature: event.signature, status: "inconclusive", solscanStatus: withSolscan ? "inconclusive" : "not_requested", reason: "Tracked wallet address is missing." });
       continue;
     }
     try {
@@ -504,6 +504,7 @@ async function verifyChain() {
       if (!transaction?.meta) {
         results.push({
           walletAddress: owner, signature: event.signature, status: "inconclusive",
+          solscanStatus: withSolscan ? "inconclusive" : "not_requested",
           reason: "Helius did not return transaction metadata.",
           solscanUrl: explorer(event.signature),
         });
@@ -547,7 +548,7 @@ async function verifyChain() {
         try {
           const solscanTransaction = await fetchSolscanTransaction(event.signature, solscanKey);
           const solscanDelta = solscanTokenDelta(solscanTransaction, owner, event.mint);
-          const feeFromSolscan = solscanFeeLamports(solscanTransaction);
+          const feeFromSolscan = parseSolscanFeeLamports(solscanTransaction);
           solscanTokenDeltaRaw = solscanDelta?.raw.toString() ?? null;
           solscanFeeLamports = feeFromSolscan?.toString() ?? null;
           const sameTokenDelta = solscanTransaction.status === 1 && solscanDelta !== null &&
@@ -593,6 +594,7 @@ async function verifyChain() {
         walletAddress: owner,
         signature: event.signature,
         status: "inconclusive",
+        solscanStatus: withSolscan ? "inconclusive" : "not_requested",
         reason: error instanceof Error ? error.message : String(error),
         solscanUrl: explorer(event.signature),
       });
