@@ -34,7 +34,10 @@ export async function GET(
       throw new Error(metrics.error?.message ?? positions.error?.message ?? swaps.error?.message ?? snapshots.error?.message ?? reconciliation.error?.message ?? realizedMatches.error?.message);
     }
 
-    const mints = (positions.data ?? []).map((position) => position.mint);
+    const mints = [...new Set([
+      ...(positions.data ?? []).map((position) => position.mint),
+      ...(realizedMatches.data ?? []).map((match) => match.mint),
+    ])];
     const metadata = mints.length
       ? await db.from("token_metadata").select("mint,symbol,name,logo_uri").in("mint", mints)
       : { data: [], error: null };
