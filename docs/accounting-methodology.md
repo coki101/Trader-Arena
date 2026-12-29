@@ -1,5 +1,11 @@
 # Accounting methodology
 
+## Numeric representation
+
+Critical token quantities, cost basis, proceeds, fees and PnL are represented as base-10 decimal strings and calculated by the BigInt-backed helpers in `src/lib/decimal.ts`. PostgreSQL stores these values in `numeric` columns. The DEX Screener price adapter preserves the provider's decimal string rather than converting it to a JavaScript binary floating-point value.
+
+The decimal helper's division operation currently uses an explicit 24-decimal-place precision with half-up rounding. This is a bounded precision policy, not mathematically exact rational arithmetic; calculations requiring non-terminating quotients can therefore still incur a bounded rounding difference. Raw provider values that have already been converted to JavaScript `number` upstream cannot recover lost digits. These limitations must remain visible in accounting quality reporting.
+
 ## FIFO
 
 Buys create lots. A priced buy is known basis only when both execution value and fee USD are known. The lot unit cost is (buy quote value + fee) / acquired quantity.
@@ -16,6 +22,10 @@ Where available, realized ROI is realized PnL divided by the known acquisition c
 
 For a priced position, market value is total open quantity multiplied by the selected DEX pool mark. Unrealized PnL is calculated only for the quantity with known basis: (known-basis quantity × current mark) − remaining known cost basis. Unknown-basis inventory contributes to portfolio market value but not to unrealized PnL.
 
+## Price timestamp semantics
+
+The stored `observed_at` timestamp is when Trader Arena fetched the provider response. DEX Screener does not supply a quote-level update timestamp in the fields currently consumed by this adapter. Therefore this timestamp is not proof of the underlying pool quote's age; a price freshness claim must not be inferred from it alone.
+
 ## Important limits
 
-Current implementation uses JavaScript number arithmetic and minute-bucket historical SOL/USD approximations. It is an auditable product MVP, not tax advice, tax-lot reporting or institutional accounting.
+This methodology is an auditable product MVP, not tax advice, tax-lot reporting or institutional accounting.
