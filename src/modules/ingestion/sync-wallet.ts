@@ -54,7 +54,7 @@ function hasMultipleWalletTokenMintsChanged(tx: HeliusTransaction, walletAddress
       if (entry.owner !== walletAddress || typeof entry.mint !== "string") continue;
       const amount = entry.uiTokenAmount?.amount;
       const decimals = entry.uiTokenAmount?.decimals;
-      if (typeof amount !== "string" || !/^\\d+$/.test(amount) ||
+      if (typeof amount !== "string" || !/^\d+$/.test(amount) ||
           typeof decimals !== "number" || !Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
         continue;
       }
