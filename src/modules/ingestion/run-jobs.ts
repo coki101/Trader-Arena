@@ -1,5 +1,6 @@
 import { getAdminSupabase } from "@/lib/supabase/admin";
 import { syncWalletPage } from "@/modules/ingestion/sync-wallet";
+import { resolveExpiredAlphaCalls } from "@/modules/alpha-calls/resolve-expired";
 
 type QueueJob = { id: string; wallet_id: string; attempts: number };
 
@@ -54,5 +55,12 @@ export async function runWalletSyncJobs(limit = 3) {
     }
   }
 
-  return { processed: results.length, results };
+  let alphaCalls: { resolved: number; skipped: number; reason?: string } | { error: string } = { resolved: 0, skipped: 0 };
+  try {
+    alphaCalls = await resolveExpiredAlphaCalls(20);
+  } catch (error) {
+    alphaCalls = { error: error instanceof Error ? error.message : "Call resolver failed." };
+  }
+
+  return { processed: results.length, results, alphaCalls };
 }
