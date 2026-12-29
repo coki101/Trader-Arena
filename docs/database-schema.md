@@ -77,3 +77,10 @@ Apply migrations in filename order using the Supabase SQL editor or Supabase CLI
 - `realized_trade_matches`: persisted known-basis FIFO sale allocations, fees, PnL and holding duration.
 - `swaps.leg_index` and `position_lots.source_leg_index`: stable source identity per normalized transaction leg.
 - `replace_wallet_accounting`: service-role-only RPC that atomically rebuilds positions, open lots and closed-match rows.
+
+
+## Transaction normalization audit (migration 009)
+
+`transactions.normalization_status` records the result for every indexed transaction: `pending`, `normalized`, `failed`, `unparsed`, `parser_error`, `unsupported_type` or `invalid_data`. The reason, check timestamp and pinned parser version are stored alongside it.
+
+`accounting_reconciliation.unparsed_transaction_count` and `trader_metrics.unparsed_transactions_count` capture successful transactions that were not normalized. Any non-zero value prevents reputation eligibility until the gap is resolved. Existing rows are initially `pending`; apply migration 009 and run a complete wallet history replay before using rankings.
