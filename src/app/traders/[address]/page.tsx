@@ -32,6 +32,7 @@ type WalletPayload = {
     current_price_usd: number | string | null;
     current_price_source: string | null;
     current_price_observed_at: string | null;
+    price_is_stale: boolean;
     unrealized_pnl_usd: number | string | null;
   }>;
   activity: Array<{ signature: string; kind: string; mint: string; token_amount: number | string; quote_asset: string | null; quote_amount: number | string | null; quote_value_usd: number | string | null; block_time: string }>;
@@ -44,6 +45,7 @@ type WalletPayload = {
     unknown_basis_quantity: number | string;
     unpriced_position_count: number;
     valuation_status: string;
+    is_stale: boolean;
   } | null;
   performanceHistory: Array<{ captured_at: string; realized_pnl_usd: number | string | null; total_value_usd: number | string | null }>;
   tokenMetadata: Array<{ mint: string; symbol: string | null; name: string | null; logo_uri: string | null }>;
@@ -104,6 +106,7 @@ export default function TraderProfilePage() {
         <article className="stat-card"><div className="stat-label">Portfolio value {data.portfolio?.valuation_status === "partial" ? "(partial)" : ""}</div><div className="stat-value">{usd(data.portfolio?.total_value_usd)}</div><div className="stat-foot">{data.portfolio?.unpriced_position_count ?? 0} unpriced positions · DEX Screener</div></article>
         <article className="stat-card"><div className="stat-label">Realized PnL</div><div className="stat-value">{usd(metrics?.realized_pnl_usd)}</div><div className="stat-foot">{metrics?.closed_trades ?? 0} fully matched, priced exits</div></article>
         <article className="stat-card"><div className="stat-label">Unrealized PnL</div><div className="stat-value">{usd(data.portfolio?.unrealized_pnl_usd)}</div><div className="stat-foot">Known-basis inventory only; estimated marks</div></article>
+        <article className="stat-card"><div className="stat-label">Total PnL</div><div className="stat-value">{data.portfolio?.unrealized_pnl_usd == null ? "—" : usd(Number(metrics?.realized_pnl_usd ?? 0) + Number(data.portfolio.unrealized_pnl_usd))}</div><div className="stat-foot">Realized + estimated unrealized PnL</div></article>
         <article className="stat-card"><div className="stat-label">Realized ROI</div><div className="stat-value">{metrics?.realized_cost_basis_usd && Number(metrics.realized_cost_basis_usd) > 0 ? (Number(metrics.realized_pnl_usd) / Number(metrics.realized_cost_basis_usd) * 100).toFixed(2) + "%" : "—"}</div><div className="stat-foot">Realized PnL / known cost basis sold</div></article>
         <article className="stat-card"><div className="stat-label">Win rate</div><div className="stat-value">{metrics?.win_rate == null ? "—" : (Number(metrics.win_rate) * 100).toFixed(1) + "%"}</div><div className="stat-foot">{metrics?.wins ?? 0} wins / {metrics?.closed_trades ?? 0} priced exits</div></article>
         <article className="stat-card"><div className="stat-label">Open positions</div><div className="stat-value">{data.positions.length}</div><div className="stat-foot">Unpriced positions remain visible</div></article>
@@ -115,6 +118,7 @@ export default function TraderProfilePage() {
         <div className="detail-row"><span className="muted">Indexed transactions</span><strong>{data.wallet.indexed_transactions}</strong></div>
         <div className="detail-row"><span className="muted">History complete</span><strong>{data.wallet.history_complete && metrics?.history_complete ? "Yes" : "No / capped"}</strong></div>
         <div className="detail-row"><span className="muted">Accounting coverage</span><strong>{metrics?.coverage_ratio == null ? "—" : (Number(metrics.coverage_ratio) * 100).toFixed(1) + "%"}</strong></div>
+        <div className="detail-row"><span className="muted">Portfolio price freshness</span><strong>{!data.portfolio ? "Unavailable" : data.portfolio.is_stale ? "STALE · over 15 minutes" : "Current · under 15 minutes"}</strong></div>
         <div className="detail-row"><span className="muted">Maximum realized-PnL drawdown</span><strong>{metrics?.max_drawdown_pct == null ? "—" : (Number(metrics.max_drawdown_pct) * 100).toFixed(1) + "%"}</strong></div>
         <div className="detail-row"><span className="muted">Last synchronization</span><strong>{data.wallet.last_synced_at ? new Date(data.wallet.last_synced_at).toLocaleString() : "—"}</strong></div>
         {data.wallet.last_error ? <div className="inline-message">{data.wallet.last_error}</div> : null}
@@ -128,11 +132,11 @@ export default function TraderProfilePage() {
 
       <section className="section-title"><h2>Open positions</h2><span>Current pool marks; not guaranteed liquidation prices</span></section>
       <section className="panel">
-        {!data.positions.length ? <div className="empty">No open positions were computed from the indexed history.</div> : <div className="table-wrap"><table><thead><tr><th>Token</th><th className="numeric">Quantity</th><th className="numeric">Price</th><th className="numeric">Value</th><th className="numeric">Unrealized PnL</th><th>Basis</th></tr></thead><tbody>
+        {!data.positions.length ? <div className="empty">No open positions were computed from the indexed history.</div> : <div className="table-wrap"><table><thead><tr><th>Token</th><th className="numeric">Quantity</th><th className="numeric">Avg entry</th><th className="numeric">Price</th><th className="numeric">Value</th><th className="numeric">Unrealized PnL</th><th>Basis</th></tr></thead><tbody>
           {data.positions.map((position) => {
             const token = metadataByMint.get(position.mint);
             const knownQty = Math.max(0, Number(position.quantity) - Number(position.unknown_basis_quantity));
-            return <tr key={position.mint}><td><strong>{token?.symbol || position.mint.slice(0, 5) + "…" + position.mint.slice(-5)}</strong><div className="wallet-cell muted">{token?.name || position.mint}</div></td><td className="numeric">{number(position.quantity)}</td><td className="numeric">{usd(position.current_price_usd)}</td><td className="numeric">{position.current_price_usd == null ? "—" : usd(Number(position.current_price_usd) * Number(position.quantity))}</td><td className="numeric">{usd(position.unrealized_pnl_usd)}</td><td>{knownQty < Number(position.quantity) ? "Partial / unknown" : "Known"}</td></tr>;
+            return <tr key={position.mint}><td><strong>{token?.symbol || position.mint.slice(0, 5) + "…" + position.mint.slice(-5)}</strong><div className="wallet-cell muted">{token?.name || position.mint}</div>{position.price_is_stale ? <div className="muted">Price older than 15 minutes</div> : null}</td><td className="numeric">{number(position.quantity)}</td><td className="numeric">{knownQty > 0 ? usd(Number(position.known_cost_basis_usd) / knownQty) : "Unknown"}</td><td className="numeric">{position.price_is_stale ? "STALE · " : ""}{usd(position.current_price_usd)}</td><td className="numeric">{position.current_price_usd == null ? "—" : usd(Number(position.current_price_usd) * Number(position.quantity))}</td><td className="numeric">{usd(position.unrealized_pnl_usd)}</td><td>{knownQty < Number(position.quantity) ? "Partial / unknown" : "Known"}</td></tr>;
           })}
         </tbody></table></div>}
       </section>

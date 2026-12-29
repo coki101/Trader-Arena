@@ -39,12 +39,26 @@ export async function GET(
       : { data: [], error: null };
     if (metadata.error) throw new Error(metadata.error.message);
 
+    const portfolio = snapshots.data?.[0] ?? null;
+    const staleAfterMs = 15 * 60 * 1000;
+    const now = Date.now();
+    const valuedPositions = (positions.data ?? []).map((position) => ({
+      ...position,
+      price_is_stale: position.current_price_observed_at
+        ? now - new Date(position.current_price_observed_at).getTime() > staleAfterMs
+        : false,
+    }));
+    const portfolioWithFreshness = portfolio ? {
+      ...portfolio,
+      is_stale: now - new Date(portfolio.captured_at).getTime() > staleAfterMs,
+    } : null;
+
     return NextResponse.json({
       wallet,
       metrics: metrics.data,
-      positions: positions.data ?? [],
+      positions: valuedPositions,
       activity: swaps.data ?? [],
-      portfolio: snapshots.data?.[0] ?? null,
+      portfolio: portfolioWithFreshness,
       performanceHistory: (snapshots.data ?? []).reverse(),
       tokenMetadata: metadata.data ?? [],
       reconciliation: reconciliation.data ?? null,

@@ -10,6 +10,12 @@ update public.portfolio_snapshots
 set snapshot_day = (captured_at at time zone 'UTC')::date
 where snapshot_day is null;
 
+delete from public.portfolio_snapshots older
+using public.portfolio_snapshots newer
+where older.wallet_id = newer.wallet_id
+  and older.snapshot_day = newer.snapshot_day
+  and older.captured_at < newer.captured_at;
+
 create unique index if not exists idx_portfolio_snapshots_wallet_day
   on public.portfolio_snapshots(wallet_id, snapshot_day);
 

@@ -187,7 +187,7 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
   ];
   const reconciliationStatus = !replayComplete
     ? "capped"
-    : accountingHistoryComplete && fifo.unmatchedSaleQuantity === 0 && fifo.unmatchedTransferOutQuantity === 0
+    : accountingHistoryComplete && fifo.unmatchedSaleQuantity === 0 && fifo.unknownBasisSoldQuantity === 0 && fifo.unmatchedTransferOutQuantity === 0 && valuation.unpricedPositionCount === 0 && valuation.unknownBasisQuantity === 0
       ? "complete" : "incomplete";
   const { error: reconciliationError } = await db.from("accounting_reconciliation").insert({
     wallet_id: walletId,
