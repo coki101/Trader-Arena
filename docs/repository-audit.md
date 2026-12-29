@@ -75,6 +75,17 @@ The inspected SDK is MIT-licensed and has current examples for getTransactionsFo
 
 Do not reintroduce the deprecated Enhanced Transactions REST path from old examples. Current ingestion uses getTransactionsForAddress with full transaction details, ascending pagination, successful status and token-account balance-change filtering.
 
+## Solana frontend dependency compatibility (verified 2026-12-29)
+
+The Solana React guide states that wallet plugin 0.23 requires React 19.3.1 or later. The 0.23.0 RPC and wallet plugins require Kit 8.6 or later. Trader Arena now pins:
+- @solana/kit 8.7.0
+- @solana/react 8.7.0
+- @solana/kit-plugin-rpc 0.23.0
+- @solana/kit-plugin-wallet 0.23.0
+- react/react-dom 19.3.1
+
+The exact pins are in package.json. A package-lock.json is not yet available because package registry access was unavailable from the implementation runtime; transitive dependency reproducibility remains a release gate.
+
 ## Test and verification status
 
 - Upstream test source was inspected for the wallet parser, PnL tracker, and portfolio repository.
