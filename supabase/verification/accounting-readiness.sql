@@ -53,19 +53,32 @@ select 'migration_008', version, name from supabase_migrations.schema_migrations
 union all
 select 'migration_009', version, name from supabase_migrations.schema_migrations where version='202612290009';
 
+with swap_quality as (
+  select wallet_id,
+    count(*) filter (where kind='swap') as unsupported_swaps,
+    count(*) filter (where kind in ('buy','sell') and quote_value_usd is null) as buy_sell_missing_usd_quote,
+    count(*) filter (where kind in ('buy','sell') and fee_usd is null) as buy_sell_missing_fee
+  from public.swaps
+  group by wallet_id
+),
+transaction_quality as (
+  select wallet_id,
+    count(*) filter (where succeeded=true and normalization_status <> 'normalized') as successful_transactions_not_normalized
+  from public.transactions
+  group by wallet_id
+)
 select w.address,
-  count(*) filter (where s.kind='swap') as unsupported_swaps,
-  count(*) filter (where s.kind in ('buy','sell') and s.quote_value_usd is null) as buy_sell_missing_usd_quote,
-  count(*) filter (where s.kind in ('buy','sell') and s.fee_usd is null) as buy_sell_missing_fee,
-  count(distinct t.id) filter (where t.succeeded=true and t.normalization_status <> 'normalized') as successful_transactions_not_normalized
+  coalesce(s.unsupported_swaps,0) as unsupported_swaps,
+  coalesce(s.buy_sell_missing_usd_quote,0) as buy_sell_missing_usd_quote,
+  coalesce(s.buy_sell_missing_fee,0) as buy_sell_missing_fee,
+  coalesce(t.successful_transactions_not_normalized,0) as successful_transactions_not_normalized
 from public.tracked_wallets w
-left join public.swaps s on s.wallet_id=w.id
-left join public.transactions t on t.wallet_id=w.id
-group by w.id,w.address
-having count(*) filter (where s.kind='swap')>0
-   or count(*) filter (where s.kind in ('buy','sell') and s.quote_value_usd is null)>0
-   or count(*) filter (where s.kind in ('buy','sell') and s.fee_usd is null)>0
-   or count(distinct t.id) filter (where t.succeeded=true and t.normalization_status <> 'normalized')>0
+left join swap_quality s on s.wallet_id=w.id
+left join transaction_quality t on t.wallet_id=w.id
+where coalesce(s.unsupported_swaps,0)>0
+   or coalesce(s.buy_sell_missing_usd_quote,0)>0
+   or coalesce(s.buy_sell_missing_fee,0)>0
+   or coalesce(t.successful_transactions_not_normalized,0)>0
 order by unsupported_swaps desc, buy_sell_missing_usd_quote desc limit 100;
 
 select w.address,p.mint,p.quantity,p.known_cost_basis_usd,p.unknown_basis_quantity,
