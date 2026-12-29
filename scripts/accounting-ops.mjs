@@ -225,7 +225,6 @@ async function audit() {
 
 async function backfill() {
   const db = dbClient();
-  const runStartedAt = new Date().toISOString();
   const args = process.argv.slice(3);
   const full = args.includes("--full");
   const dryRun = args.includes("--dry-run");
@@ -239,6 +238,7 @@ async function backfill() {
     filter: (q) => q.in("job_type", ["wallet_sync", "wallet_refresh"]).in("status", ["queued", "processing"]),
   });
   const activeWallets = new Set(activeRows.values.map((job) => job.wallet_id));
+  const runJobIds = new Set(activeRows.values.map((job) => job.id));
   if (full && activeRows.values.length) stop("Full history replay refused: active wallet jobs exist. Drain them first.");
 
   if (full && !dryRun) {
@@ -267,9 +267,10 @@ async function backfill() {
     const inserted = await db.from("ingestion_jobs").insert({
       wallet_id: wallet.id, job_type: type, status: "queued", attempts: 0,
       progress: { mode: type === "wallet_sync" ? "backfill" : "refresh", requestedBy: "accounting-ops" },
-    });
+    }).select("id").single();
     if (inserted.error?.code === "23505") continue;
     checked("Queue wallet " + wallet.address, inserted);
+    runJobIds.add(inserted.data.id);
     queued += 1;
   }
   console.log(JSON.stringify({ mode: full ? "full-history" : "incremental-refresh", trackedWallets: wallets.length,
@@ -294,8 +295,9 @@ async function backfill() {
 
   const pending = await count(db, "ingestion_jobs", (q) =>
     q.in("job_type", ["wallet_sync", "wallet_refresh"]).in("status", ["queued", "processing"]));
-  const failed = await count(db, "ingestion_jobs", (q) =>
-    q.in("job_type", ["wallet_sync", "wallet_refresh"]).eq("status", "failed").gte("created_at", runStartedAt));
+  const failed = runJobIds.size
+    ? await count(db, "ingestion_jobs", (q) => q.in("id", [...runJobIds]).eq("status", "failed"))
+    : 0;
   console.log(JSON.stringify({ rounds, processedJobs: processed, pendingJobs: pending, failedJobs: failed,
     reachedMaxRounds: rounds >= maxRounds }, null, 2));
   if (pending || failed || rounds >= maxRounds) {
