@@ -10,7 +10,7 @@ import { calculateFifo, type AccountingTrade } from "@/modules/accounting/fifo";
 import { valueWalletPortfolio } from "@/modules/accounting/valuation";
 import { scoreTrader } from "@/modules/reputation/score";
 import { isSolanaAddress } from "@/modules/wallets/address";
-import { decimal, decimalCompare, decimalDiv, decimalMul } from "@/lib/decimal";
+import { decimalCompare, decimalDiv, decimalMul } from "@/lib/decimal";
 import {
   exactQuoteAmount,
   exactTokenQuantity,

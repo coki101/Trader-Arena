@@ -7,6 +7,7 @@ import {
   decimalMin,
   decimalMul,
   decimalSub,
+  decimalToNumber,
   type DecimalInput,
 } from "@/lib/decimal";
 
