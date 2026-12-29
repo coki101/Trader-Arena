@@ -10,7 +10,15 @@ describe("DEX Screener price selection", () => {
       { chainId: "solana", baseToken: { address: mint }, priceUsd: "1.25", liquidity: { usd: 1000 } },
       { chainId: "solana", baseToken: { address: mint }, priceUsd: "1.20", liquidity: { usd: 9000 } },
     ];
-    expect(selectBestSolanaPrice(mint, pairs, "2026-12-29T00:00:00.000Z")?.priceUsd).toBe(1.2);
+    expect(selectBestSolanaPrice(mint, pairs, "2026-12-29T00:00:00.000Z")?.priceUsd).toBe("1.20");
+  });
+
+  it("preserves the provider's full decimal precision", () => {
+    const exactPrice = "0.000000000000000000123456789123456789";
+    const pairs: DexScreenerPair[] = [
+      { chainId: "solana", baseToken: { address: mint }, priceUsd: exactPrice, liquidity: { usd: 9000 } },
+    ];
+    expect(selectBestSolanaPrice(mint, pairs)?.priceUsd).toBe(exactPrice);
   });
 
   it("does not accept quote-side prices as if they were the requested token price", () => {
