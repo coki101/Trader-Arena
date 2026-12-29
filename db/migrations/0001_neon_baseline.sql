@@ -481,8 +481,9 @@ create index if not exists idx_wallet_sessions_user_expiry
 create index if not exists idx_wallet_sessions_expiry
   on public.wallet_sessions(expires_at);
 
--- A connected wallet can identify only one Trader Arena profile.
-create unique index if not exists idx_connected_wallets_unique_address
+-- Imported profiles may contain legacy duplicate wallet associations.
+-- SIWS login detects and rejects ambiguous wallet ownership until manually reconciled.
+create index if not exists idx_connected_wallets_address
   on public.connected_wallets(wallet_address);
 
 -- Prevent concurrent active sync jobs for the same wallet, regardless of type.
