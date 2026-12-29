@@ -406,8 +406,10 @@ function solscanTokenDelta(data, owner, mint) {
     if (entry?.token_address !== mint) continue;
     const owners = [entry.owner, entry.pre_owner, entry.post_owner];
     if (!owners.includes(owner)) continue;
-    const pre = String(entry.pre_balance ?? "0");
-    const post = String(entry.post_balance ?? "0");
+    if (entry.pre_balance === undefined || entry.pre_balance === null ||
+        entry.post_balance === undefined || entry.post_balance === null) return null;
+    const pre = String(entry.pre_balance);
+    const post = String(entry.post_balance);
     const scale = Number(entry.decimals);
     if (!/^\d+$/.test(pre) || !/^\d+$/.test(post) ||
         !Number.isInteger(scale) || scale < 0 || scale > 18) return null;
@@ -635,7 +637,8 @@ async function verifyChain() {
   console.log(JSON.stringify(summary, null, 2));
   if (summary.mismatched > 0 || summary.inconclusive > 0 || summary.sampleSize === 0 ||
       summary.fifoPnlMath.mismatched > 0 || summary.fifoPnlMath.inconclusive > 0 ||
-      summary.solscanMismatches > 0 || summary.solscanInconclusive > 0) {
+      summary.solscanMismatches > 0 || summary.solscanInconclusive > 0 ||
+      summary.fifoPnlMath.checkedMatches === 0) {
     process.exitCode = 1;
   }
 }
