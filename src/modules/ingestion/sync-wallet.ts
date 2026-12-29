@@ -100,7 +100,11 @@ async function feeValueUsd(feeSol: string | null, blockTime: number): Promise<st
 }
 
 export async function rebuildWalletAccounting(walletId: string, historyComplete: boolean) {
-  const rows: Array<{
+  const maxReplayTrades = 50000;
+  // A single bounded read avoids up to 50 sequential Neon round-trips per wallet.
+  // Read one extra row so exactly-at-cap histories can still be distinguished
+  // from histories that were truncated by the replay safety limit.
+  const replayRows = await query<{
     signature: string;
     leg_index: number;
     kind: string;
@@ -109,27 +113,17 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     quote_value_usd: string | null;
     fee_usd: string | null;
     block_time: string;
-  }> = [];
-  const pageSize = 1000;
-  const maxReplayTrades = 50000;
-  let replayComplete = false;
-
-  for (let offset = 0; offset < maxReplayTrades; offset += pageSize) {
-    const batch = await query(
-      `select signature, leg_index, kind, mint, token_amount::text as token_amount,
-              quote_value_usd::text as quote_value_usd, fee_usd::text as fee_usd, block_time
-       from public.swaps
-       where wallet_id = $1 and kind = any($2::text[])
-       order by block_time asc, signature asc, leg_index asc
-       limit $3 offset $4`,
-      [walletId, ["buy", "sell", "transfer_in", "transfer_out"], pageSize, offset],
-    );
-    rows.push(...batch);
-    if (batch.length < pageSize) {
-      replayComplete = true;
-      break;
-    }
-  }
+  }>(
+    `select signature, leg_index, kind, mint, token_amount::text as token_amount,
+            quote_value_usd::text as quote_value_usd, fee_usd::text as fee_usd, block_time
+     from public.swaps
+     where wallet_id = $1 and kind = any($2::text[])
+     order by block_time asc, signature asc, leg_index asc
+     limit $3`,
+    [walletId, ["buy", "sell", "transfer_in", "transfer_out"], maxReplayTrades + 1],
+  );
+  const replayComplete = replayRows.length <= maxReplayTrades;
+  const rows = replayRows.slice(0, maxReplayTrades);
 
   const unsupportedRow = await queryOne<{ count: string }>(
     "select count(*)::text as count from public.swaps where wallet_id = $1 and kind = 'swap'",
