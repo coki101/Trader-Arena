@@ -80,7 +80,7 @@ export async function POST(
           attempts: 0,
           progress: {},
         });
-        if (queueError) throw new Error(queueError.message);
+        if (queueError && queueError.code !== "23505") throw new Error(queueError.message);
       }
     }
 
