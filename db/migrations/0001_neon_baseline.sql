@@ -521,6 +521,8 @@ begin
 end;
 $$;
 
+revoke all on function public.claim_wallet_sync_jobs(integer) from public;
+
 create or replace function public.replace_wallet_accounting(
   p_wallet_id uuid,
   p_positions jsonb,
@@ -587,3 +589,9 @@ comment on table public.wallet_auth_challenges is
   'Single-use SIWS challenges with exact signed message matching and short expiration.';
 comment on column public.transactions.normalization_status is
   'Outcome of the pinned transaction normalizer. Successful non-normalized rows are data-quality gaps.';
+
+
+-- These SECURITY DEFINER functions are invoked only by server-side application code.
+-- No browser role or public Postgres role should execute them.
+revoke all on function public.replace_wallet_accounting(uuid, jsonb, jsonb, jsonb) from public;
+revoke all on function public.claim_wallet_sync_jobs(integer) from public;
