@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAdminSupabase } from "@/lib/supabase/admin";
+import { queryOne } from "@/lib/db/neon";
 
 export async function GET(
   _request: NextRequest,
@@ -7,14 +7,23 @@ export async function GET(
 ) {
   const { id } = await context.params;
   try {
-    const { data, error } = await getAdminSupabase()
-      .from("alpha_calls")
-      .select("id,mint,direction,entry_price_usd,target_price_usd,timeframe,created_at,expires_at,status,author:profiles(handle,display_name),result:alpha_call_results(resolution_price_usd,return_pct,outcome,data_source,resolved_at)")
-      .eq("id", id)
-      .maybeSingle();
-    if (error) throw new Error(error.message);
-    if (!data) return NextResponse.json({ error: "Call not found." }, { status: 404 });
-    return NextResponse.json({ call: data });
+    const call = await queryOne(
+      `select c.id,c.mint,c.direction,c.entry_price_usd,c.target_price_usd,
+              c.timeframe,c.created_at,c.expires_at,c.status,
+              jsonb_build_object('handle',p.handle,'display_name',p.display_name) as author,
+              case when cr.id is null then null else jsonb_build_object(
+                'resolution_price_usd',cr.resolution_price_usd,
+                'return_pct',cr.return_pct,'outcome',cr.outcome,
+                'data_source',cr.data_source,'resolved_at',cr.resolved_at
+              ) end as result
+       from public.alpha_calls c
+       join public.profiles p on p.id = c.author_id
+       left join public.alpha_call_results cr on cr.call_id = c.id
+       where c.id = $1`,
+      [id],
+    );
+    if (!call) return NextResponse.json({ error: "Call not found." }, { status: 404 });
+    return NextResponse.json({ call });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Call unavailable.";
     return NextResponse.json({ error: message }, { status: 503 });
