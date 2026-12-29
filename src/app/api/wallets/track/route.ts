@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
           attempts: 0,
           progress: {},
         });
-        if (jobError) throw new Error(jobError.message);
+        if (jobError && jobError.code !== "23505") throw new Error(jobError.message);
       }
     }
 
