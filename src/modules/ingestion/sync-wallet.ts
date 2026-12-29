@@ -1,5 +1,5 @@
 import { parseWalletTx } from "@blixtrade/solana-wallet-tracker";
-import { query, queryOne } from "@/lib/db/neon";
+import { query, queryOne, withTransaction } from "@/lib/db/neon";
 import {
   fetchWalletHistory,
   isSuccessfulHeliusTransaction,
@@ -159,6 +159,18 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     decimalCompare(position.quantity, "0.0000000000000000001") > 0,
   );
 
+  // Fail closed: withdraw the previous score before replacing its accounting
+  // inputs. If any later rebuild step fails, the old score cannot remain rankable.
+  await query(
+    `update public.trader_metrics
+     set history_complete = false,
+         reputation_score = null,
+         score_reason = 'Accounting rebuild in progress; eligibility is withheld until reconciliation succeeds.',
+         updated_at = now()
+     where wallet_id = $1`,
+    [walletId],
+  );
+
   await query(
     "select public.replace_wallet_accounting($1::uuid, $2::jsonb, $3::jsonb, $4::jsonb)",
     [
@@ -223,98 +235,100 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
         ? "Accounting reconciliation is incomplete: unmatched activity, unknown basis or unpriced inventory remains."
         : scored.reason;
 
-  await query(
-    `insert into public.trader_metrics(
-       wallet_id, realized_pnl_usd, realized_cost_basis_usd, gross_profit_usd,
-       gross_loss_usd, profit_factor, closed_trades, wins, win_rate,
-       max_drawdown_pct, coverage_ratio, eligible_trades, fully_priced_trades,
-       unmatched_sale_quantity, unknown_basis_sold_quantity,
-       unmatched_transfer_out_quantity, unsupported_swaps_count,
-       unparsed_transactions_count, history_complete, reputation_score,
-       confidence_score, score_version, score_reason, updated_at
-     )
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,now())
-     on conflict (wallet_id) do update set
-       realized_pnl_usd = excluded.realized_pnl_usd,
-       realized_cost_basis_usd = excluded.realized_cost_basis_usd,
-       gross_profit_usd = excluded.gross_profit_usd,
-       gross_loss_usd = excluded.gross_loss_usd,
-       profit_factor = excluded.profit_factor,
-       closed_trades = excluded.closed_trades,
-       wins = excluded.wins,
-       win_rate = excluded.win_rate,
-       max_drawdown_pct = excluded.max_drawdown_pct,
-       coverage_ratio = excluded.coverage_ratio,
-       eligible_trades = excluded.eligible_trades,
-       fully_priced_trades = excluded.fully_priced_trades,
-       unmatched_sale_quantity = excluded.unmatched_sale_quantity,
-       unknown_basis_sold_quantity = excluded.unknown_basis_sold_quantity,
-       unmatched_transfer_out_quantity = excluded.unmatched_transfer_out_quantity,
-       unsupported_swaps_count = excluded.unsupported_swaps_count,
-       unparsed_transactions_count = excluded.unparsed_transactions_count,
-       history_complete = excluded.history_complete,
-       reputation_score = excluded.reputation_score,
-       confidence_score = excluded.confidence_score,
-       score_version = excluded.score_version,
-       score_reason = excluded.score_reason,
-       updated_at = now()`,
-    [
-      walletId, fifo.realizedPnlUsd, fifo.realizedCostBasisUsd, fifo.grossProfitUsd,
-      fifo.grossLossUsd, fifo.profitFactor, fifo.closedTrades, fifo.wins, fifo.winRate,
-      fifo.maxDrawdownPct, accountingHistoryComplete ? fifo.coverageRatio : 0,
-      fifo.eligibleTrades, fifo.fullyPricedTrades, fifo.unmatchedSaleQuantity,
-      fifo.unknownBasisSoldQuantity, fifo.unmatchedTransferOutQuantity,
-      unsupportedSwapCount, unparsedTransactionCount, accountingHistoryComplete,
-      scored.score, scored.confidence, scored.modelVersion, scoreReason,
-    ],
-  );
+  await withTransaction(async (client) => {
+    await client.query(
+      `insert into public.trader_metrics(
+         wallet_id, realized_pnl_usd, realized_cost_basis_usd, gross_profit_usd,
+         gross_loss_usd, profit_factor, closed_trades, wins, win_rate,
+         max_drawdown_pct, coverage_ratio, eligible_trades, fully_priced_trades,
+         unmatched_sale_quantity, unknown_basis_sold_quantity,
+         unmatched_transfer_out_quantity, unsupported_swaps_count,
+         unparsed_transactions_count, history_complete, reputation_score,
+         confidence_score, score_version, score_reason, updated_at
+       )
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,now())
+       on conflict (wallet_id) do update set
+         realized_pnl_usd = excluded.realized_pnl_usd,
+         realized_cost_basis_usd = excluded.realized_cost_basis_usd,
+         gross_profit_usd = excluded.gross_profit_usd,
+         gross_loss_usd = excluded.gross_loss_usd,
+         profit_factor = excluded.profit_factor,
+         closed_trades = excluded.closed_trades,
+         wins = excluded.wins,
+         win_rate = excluded.win_rate,
+         max_drawdown_pct = excluded.max_drawdown_pct,
+         coverage_ratio = excluded.coverage_ratio,
+         eligible_trades = excluded.eligible_trades,
+         fully_priced_trades = excluded.fully_priced_trades,
+         unmatched_sale_quantity = excluded.unmatched_sale_quantity,
+         unknown_basis_sold_quantity = excluded.unknown_basis_sold_quantity,
+         unmatched_transfer_out_quantity = excluded.unmatched_transfer_out_quantity,
+         unsupported_swaps_count = excluded.unsupported_swaps_count,
+         unparsed_transactions_count = excluded.unparsed_transactions_count,
+         history_complete = excluded.history_complete,
+         reputation_score = excluded.reputation_score,
+         confidence_score = excluded.confidence_score,
+         score_version = excluded.score_version,
+         score_reason = excluded.score_reason,
+         updated_at = now()`,
+      [
+        walletId, fifo.realizedPnlUsd, fifo.realizedCostBasisUsd, fifo.grossProfitUsd,
+        fifo.grossLossUsd, fifo.profitFactor, fifo.closedTrades, fifo.wins, fifo.winRate,
+        fifo.maxDrawdownPct, accountingHistoryComplete ? fifo.coverageRatio : 0,
+        fifo.eligibleTrades, fifo.fullyPricedTrades, fifo.unmatchedSaleQuantity,
+        fifo.unknownBasisSoldQuantity, fifo.unmatchedTransferOutQuantity,
+        unsupportedSwapCount, unparsedTransactionCount, accountingHistoryComplete,
+        scored.score, scored.confidence, scored.modelVersion, scoreReason,
+      ],
+    );
 
-  const warnings = [
-    ...(accountingHistoryComplete ? [] : ["Indexed history or normalized accounting coverage is incomplete."]),
-    ...(unsupportedSwapCount > 0 ? [`Unsupported swap events: ${unsupportedSwapCount}.`] : []),
-    ...(unparsedTransactionCount > 0 ? [`Successful transactions not normalized: ${unparsedTransactionCount}.`] : []),
-    ...(decimalCompare(fifo.unmatchedSaleQuantity, "0") > 0 ? [`Unmatched sale quantity: ${fifo.unmatchedSaleQuantity}.`] : []),
-    ...(decimalCompare(fifo.unknownBasisSoldQuantity, "0") > 0 ? [`Sold quantity with unknown basis: ${fifo.unknownBasisSoldQuantity}.`] : []),
-    ...(decimalCompare(fifo.unmatchedTransferOutQuantity, "0") > 0 ? [`Unmatched transfer-out quantity: ${fifo.unmatchedTransferOutQuantity}.`] : []),
-    ...valuation.warnings,
-  ];
-  const reconciliationStatus = !replayComplete
-    ? "capped"
-    : accountingHistoryComplete ? "complete" : "incomplete";
+    const warnings = [
+      ...(accountingHistoryComplete ? [] : ["Indexed history or normalized accounting coverage is incomplete."]),
+      ...(unsupportedSwapCount > 0 ? [`Unsupported swap events: ${unsupportedSwapCount}.`] : []),
+      ...(unparsedTransactionCount > 0 ? [`Successful transactions not normalized: ${unparsedTransactionCount}.`] : []),
+      ...(decimalCompare(fifo.unmatchedSaleQuantity, "0") > 0 ? [`Unmatched sale quantity: ${fifo.unmatchedSaleQuantity}.`] : []),
+      ...(decimalCompare(fifo.unknownBasisSoldQuantity, "0") > 0 ? [`Sold quantity with unknown basis: ${fifo.unknownBasisSoldQuantity}.`] : []),
+      ...(decimalCompare(fifo.unmatchedTransferOutQuantity, "0") > 0 ? [`Unmatched transfer-out quantity: ${fifo.unmatchedTransferOutQuantity}.`] : []),
+      ...valuation.warnings,
+    ];
+    const reconciliationStatus = !replayComplete
+      ? "capped"
+      : accountingHistoryComplete ? "complete" : "incomplete";
 
-  await query(
-    `insert into public.accounting_reconciliation(
-       wallet_id, accounting_version, event_count, unsupported_swap_count,
-       unparsed_transaction_count, unmatched_sale_quantity,
-       unknown_basis_sold_quantity, unmatched_transfer_out_quantity, status, warnings
-     )
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`,
-    [
-      walletId, "fifo-v2-decimal", trades.length, unsupportedSwapCount,
-      unparsedTransactionCount, fifo.unmatchedSaleQuantity,
-      fifo.unknownBasisSoldQuantity, fifo.unmatchedTransferOutQuantity,
-      reconciliationStatus, JSON.stringify(warnings),
-    ],
-  );
+    await client.query(
+      `insert into public.accounting_reconciliation(
+         wallet_id, accounting_version, event_count, unsupported_swap_count,
+         unparsed_transaction_count, unmatched_sale_quantity,
+         unknown_basis_sold_quantity, unmatched_transfer_out_quantity, status, warnings
+       )
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`,
+      [
+        walletId, "fifo-v2-decimal", trades.length, unsupportedSwapCount,
+        unparsedTransactionCount, fifo.unmatchedSaleQuantity,
+        fifo.unknownBasisSoldQuantity, fifo.unmatchedTransferOutQuantity,
+        reconciliationStatus, JSON.stringify(warnings),
+      ],
+    );
 
-  await query(
-    `insert into public.reputation_snapshots(wallet_id, score, confidence, model_version, metrics)
-     values ($1,$2,$3,$4,$5::jsonb)`,
-    [
-      walletId, scored.score, scored.confidence, scored.modelVersion,
-      JSON.stringify({
-        realizedPnlUsd: fifo.realizedPnlUsd,
-        closedTrades: fifo.closedTrades,
-        coverageRatio: accountingHistoryComplete ? fifo.coverageRatio : 0,
-        winRate: fifo.winRate,
-        maxDrawdownPct: fifo.maxDrawdownPct,
-        eligible: scored.eligible,
-        reason: scoreReason,
-        unsupportedSwapCount,
-        unparsedTransactionCount,
-      }),
-    ],
-  );
+    await client.query(
+      `insert into public.reputation_snapshots(wallet_id, score, confidence, model_version, metrics)
+       values ($1,$2,$3,$4,$5::jsonb)`,
+      [
+        walletId, scored.score, scored.confidence, scored.modelVersion,
+        JSON.stringify({
+          realizedPnlUsd: fifo.realizedPnlUsd,
+          closedTrades: fifo.closedTrades,
+          coverageRatio: accountingHistoryComplete ? fifo.coverageRatio : 0,
+          winRate: fifo.winRate,
+          maxDrawdownPct: fifo.maxDrawdownPct,
+          eligible: scored.eligible,
+          reason: scoreReason,
+          unsupportedSwapCount,
+          unparsedTransactionCount,
+        }),
+      ],
+    );
+  });
 
   return {
     trades: trades.length,
