@@ -553,10 +553,12 @@ async function verifyChain() {
           solscanFeeLamports = feeFromSolscan?.toString() ?? null;
           const sameTokenDelta = solscanTransaction.status === 1 && solscanDelta !== null &&
             heliusDelta !== null && solscanDelta.decimals === scale && solscanDelta.raw === heliusDelta;
+          const comparable = solscanDelta !== null && feeFromSolscan !== null &&
+            heliusDelta !== null && rawFee !== null && scale !== null && scale !== undefined;
           const sameFee = feeFromSolscan !== null && rawFee !== null &&
             /^\d+$/.test(rawFee) && feeFromSolscan === BigInt(rawFee);
-          solscanStatus = sameTokenDelta && sameFee ? "match"
-            : solscanDelta !== null && feeFromSolscan !== null ? "mismatch" : "inconclusive";
+          solscanStatus = !comparable ? "inconclusive"
+            : sameTokenDelta && sameFee ? "match" : "mismatch";
         } catch (error) {
           solscanStatus = "inconclusive";
           amountReason += " Solscan API: " + (error instanceof Error ? error.message : String(error));
@@ -599,7 +601,9 @@ async function verifyChain() {
         solscanUrl: explorer(event.signature),
       });
     }
-    if (index + 1 < events.length) await new Promise((resolvePromise) => setTimeout(resolvePromise, 120));
+    if (index + 1 < events.length) {
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, withSolscan ? 300 : 120));
+    }
   }
 
   const summary = {
