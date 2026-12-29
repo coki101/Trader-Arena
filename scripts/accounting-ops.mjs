@@ -418,7 +418,8 @@ async function verifyChain() {
     const expectedBasis = (unitCost * quantity) / scale;
     const expectedNet = grossProceeds - exitFee;
     const expectedPnl = expectedNet - costBasis;
-    const near = (left, right) => (left >= right ? left - right : right - left) <= 1n;
+    // NUMERIC(38,12) storage rounds amounts at 12 decimal places.
+    const near = (left, right) => (left >= right ? left - right : right - left) <= 1000000n;
     const basisOk = near(expectedBasis, costBasis);
     const netOk = near(expectedNet, netProceeds);
     const pnlOk = near(expectedPnl, realizedPnl);
