@@ -53,7 +53,7 @@ After applying the Neon baseline and deploying the code from this branch, run a 
 
     npm run accounting:full-backfill
 
-This populates migration 009 normalization statuses for legacy transactions. Full mode is explicit, refuses to run while active jobs exist, resets wallet cursors and re-fetches history; it does not delete existing transaction or swap rows. This can consume provider quota. Review the target Neon project and Helius limits before starting.
+This populates normalization statuses for legacy transactions; the field is part of the Neon baseline schema. Full mode is explicit, refuses to run while active jobs exist, resets wallet cursors and re-fetches history; it does not delete existing transaction or swap rows. This can consume provider quota. Review the target Neon project and Helius limits before starting.
 
 The CLI queues one wallet job per tracked wallet and calls the authenticated worker until no jobs remain or --max-rounds=N is reached. The worker ingests one Helius history page per request. Failed or pending jobs prevent a success exit and must be investigated before rerunning.
 
