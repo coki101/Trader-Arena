@@ -30,7 +30,7 @@ This is an implementation-oriented audit of each candidate's default branch, Git
 | blixtrade/pump-fun-tracker | main | b4d617dde0f8bbc0bf123e8de0e042e3be07a2f8 | MIT |
 | helius-labs/helius-sdk | main | f443c39689a058e742939a11645cb8eae611e121 | MIT |
 
-Commit dates and repository activity were checked via GitHub metadata on 2026-12-29. A commit SHA is a content pin; it is not a claim that the upstream project has passed Trader Arena's tests.
+Commit dates and repository activity were checked via GitHub metadata on 2026-12-29. A commit SHA is a content pin; it is not a claim that the upstream project has passed Trader Arena's tests. Direct npm dependencies are pinned exactly in package.json. A package-lock.json has not yet been generated, so the complete transitive dependency graph is not yet locked for reproducible installs.
 
 ## Technical findings
 

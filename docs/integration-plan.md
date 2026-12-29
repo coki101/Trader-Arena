@@ -28,7 +28,7 @@
 ## Pinning and license policy
 
 - Direct GitHub dependencies are pinned to full commit SHAs, not branches.
-- npm package versions are pinned exactly in package.json.
+- npm direct package versions are pinned exactly in package.json. A package-lock.json is still required to lock the transitive dependency graph before production release.
 - Every reused component must retain upstream license notice and attribution.
 - Any future vendored Apache-2.0 source must include the license, preserve notices, identify modified files and carry any required NOTICE content.
 - Upgrades are reviewed against the current audit and regression fixtures before the pin changes.

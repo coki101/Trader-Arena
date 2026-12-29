@@ -93,9 +93,9 @@ export default function HomePage() {
 
       <section className="stats-grid">
         <article className="stat-card">
-          <div className="stat-label">Qualified traders</div>
+          <div className="stat-label">Qualified results</div>
           <div className="stat-value">{leaderLoading ? "…" : leaders.length}</div>
-          <div className="stat-foot">Only wallets passing score gates</div>
+          <div className="stat-foot">Up to 50 top-ranked wallets returned by API</div>
         </article>
         <article className="stat-card">
           <div className="stat-label">Minimum sample</div>
@@ -109,8 +109,8 @@ export default function HomePage() {
         </article>
         <article className="stat-card">
           <div className="stat-label">Data providers</div>
-          <div className="stat-value">{health?.providers?.helius ? "LIVE" : "SETUP"}</div>
-          <div className="stat-foot">Helius configuration status</div>
+          <div className="stat-value">{health?.providers?.helius ? "KEY SET" : "MISSING"}</div>
+          <div className="stat-foot">Helius key presence, not live connectivity</div>
         </article>
       </section>
 
