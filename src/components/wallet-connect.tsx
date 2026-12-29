@@ -41,7 +41,7 @@ export function WalletConnect() {
       wallet_address: wallet.account.address.toString(),
       provider: wallet.wallet.name,
       verified_at: new Date().toISOString(),
-    }, { onConflict: "user_id,wallet_address" }).then(({ error }) => {
+    }, { onConflict: "user_id,wallet_address", ignoreDuplicates: true }).then(({ error }) => {
       if (error) setNotice("Wallet is authenticated, but could not be saved to the connected-wallet list.");
     });
   }, [supabase, user?.id, wallet?.account.address]);
