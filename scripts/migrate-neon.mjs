@@ -30,13 +30,22 @@ if (!connectionString) {
   try {
     client = await pool.connect();
     await client.query("select pg_advisory_lock(74219031)");
-    await client.query(`
-      create table if not exists public.schema_migrations (
-        version text primary key,
-        name text not null,
-        applied_at timestamptz not null default now()
-      )
-    `);
+    // --verify must be read-only: do not create the migration ledger merely
+    // because a verification command was requested.
+    const ledgerState = await client.query(
+      "select to_regclass('public.schema_migrations') is not null as present",
+    );
+    let ledgerPresent = ledgerState.rows[0]?.present === true;
+    if (!verifyOnly && !ledgerPresent) {
+      await client.query(`
+        create table public.schema_migrations (
+          version text primary key,
+          name text not null,
+          applied_at timestamptz not null default now()
+        )
+      `);
+      ledgerPresent = true;
+    }
 
     const files = (await readdir(migrationDir))
       .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
@@ -44,7 +53,9 @@ if (!connectionString) {
 
     if (!files.length) throw new Error("No SQL migrations found in db/migrations.");
 
-    const appliedRows = await client.query("select version from public.schema_migrations");
+    const appliedRows = ledgerPresent
+      ? await client.query("select version from public.schema_migrations")
+      : { rows: [] };
     const applied = new Set(appliedRows.rows.map((row) => row.version));
     const pending = files.filter((file) => !applied.has(file.split("_")[0]));
 
@@ -68,7 +79,9 @@ if (!connectionString) {
       }
     }
 
-    const appliedAfterRows = await client.query("select version from public.schema_migrations");
+    const appliedAfterRows = ledgerPresent
+      ? await client.query("select version from public.schema_migrations")
+      : { rows: [] };
     const appliedAfter = new Set(appliedAfterRows.rows.map((row) => row.version));
     const pendingAfter = files.filter((file) => !appliedAfter.has(file.split("_")[0]));
     const required = await client.query(requiredSql);
