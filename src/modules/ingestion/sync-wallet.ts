@@ -6,6 +6,7 @@ import { calculateFifo, type AccountingTrade } from "@/modules/accounting/fifo";
 import { valueWalletPortfolio } from "@/modules/accounting/valuation";
 import { scoreTrader } from "@/modules/reputation/score";
 import { isSolanaAddress } from "@/modules/wallets/address";
+import { decimal, decimalCompare, decimalDiv, decimalMul } from "@/lib/decimal";
 
 type TrackedWallet = {
   id: string;
@@ -29,25 +30,32 @@ function signatureOf(tx: HeliusTransaction): string | null {
   return tx.transaction?.signatures?.[0] ?? tx.signature ?? null;
 }
 
-async function quoteValueUsd(quote: string, amount: number, blockTime: number): Promise<number | null> {
-  if (!Number.isFinite(amount) || amount <= 0) return null;
+function decimalString(value: unknown): string | null {
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  if (typeof value === "number" && !Number.isFinite(value)) return null;
+  try { return decimal(value); } catch { return null; }
+}
+
+async function quoteValueUsd(quote: string, amount: string, blockTime: number): Promise<string | null> {
+  if (!amount || decimalCompare(amount, "0") <= 0) return null;
   if (["USD", "USDC", "USDT", "USDS", "PYUSD"].includes(quote.toUpperCase())) return amount;
   if (quote.toUpperCase() !== "SOL") return null;
   const solPrice = await getHistoricalSolUsd(blockTime);
-  return solPrice ? amount * solPrice : null;
+  return solPrice ? decimalMul(amount, String(solPrice)) : null;
 }
 
-async function feeValueUsd(feeSol: number | null, blockTime: number): Promise<number | null> {
-  if (feeSol === null || !Number.isFinite(feeSol) || feeSol < 0) return null;
-  if (feeSol === 0) return 0;
+async function feeValueUsd(feeSol: string | null, blockTime: number): Promise<string | null> {
+  if (feeSol === null || decimalCompare(feeSol, "0") < 0) return null;
+  if (feeSol === "0") return "0";
   const solPrice = await getHistoricalSolUsd(blockTime);
-  return solPrice ? feeSol * solPrice : null;
+  return solPrice ? decimalMul(feeSol, String(solPrice)) : null;
 }
 
 export async function rebuildWalletAccounting(walletId: string, historyComplete: boolean) {
   const db = getAdminSupabase();
   const rows: Array<{
     signature: string;
+    leg_index: number;
     kind: string;
     mint: string;
     token_amount: number | string;
@@ -62,7 +70,7 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
   for (let offset = 0; offset < maxReplayTrades; offset += pageSize) {
     const { data: page, error } = await db
       .from("swaps")
-      .select("signature,kind,mint,token_amount,quote_value_usd,fee_usd,block_time")
+      .select("signature,leg_index,kind,mint,token_amount,quote_value_usd,fee_usd,block_time")
       .eq("wallet_id", walletId)
       .in("kind", ["buy", "sell", "transfer_in", "transfer_out"])
       .order("block_time", { ascending: true })
@@ -87,24 +95,20 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
 
   // Token-to-token/multi-leg swaps are visible but their two-sided inventory movement
   // is not yet decomposed. Do not rank a wallet while such accounting gaps exist.
-  const accountingHistoryComplete = historyComplete && replayComplete && (unsupportedSwapCount ?? 0) === 0;
+  const replayCoverageComplete = historyComplete && replayComplete && (unsupportedSwapCount ?? 0) === 0;
   const trades: AccountingTrade[] = rows.map((row) => ({
     signature: row.signature,
+    legIndex: row.leg_index ?? 0,
     kind: row.kind as AccountingTrade["kind"],
     mint: row.mint,
-    tokenAmount: Number(row.token_amount),
-    valueUsd: row.quote_value_usd === null ? null : Number(row.quote_value_usd),
-    feeUsd: row.fee_usd === null ? null : Number(row.fee_usd),
+    tokenAmount: String(row.token_amount),
+    valueUsd: row.quote_value_usd === null ? null : String(row.quote_value_usd),
+    feeUsd: row.fee_usd === null ? null : String(row.fee_usd),
     time: new Date(row.block_time).getTime(),
   }));
 
   const fifo = calculateFifo(trades);
-  const scored = scoreTrader({
-    ...fifo,
-    coverageRatio: accountingHistoryComplete ? fifo.coverageRatio : 0,
-  });
-
-  const positions = fifo.positions.filter((position) => position.quantity > 1e-10);
+  const positions = fifo.positions.filter((position) => decimalCompare(position.quantity, "0.0000000000000000001") > 0);
   const { error: replaceError } = await db.rpc("replace_wallet_accounting", {
     p_wallet_id: walletId,
     p_positions: positions.map((position) => ({
@@ -117,16 +121,52 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     p_lots: fifo.openLots.map((lot) => ({
       mint: lot.mint,
       source_signature: lot.signature,
+      source_leg_index: lot.legIndex,
       acquired_at: new Date(lot.acquiredAt).toISOString(),
       remaining_quantity: lot.remainingQty,
       unit_cost_usd: lot.unitCostUsd,
     })),
+    p_realized_matches: fifo.realizedMatches.map((match) => ({
+      mint: match.mint,
+      buy_signature: match.buySignature,
+      buy_leg_index: match.buyLegIndex,
+      sell_signature: match.sellSignature,
+      sell_leg_index: match.sellLegIndex,
+      match_index: match.matchIndex,
+      quantity: match.quantity,
+      entry_unit_cost_usd: match.entryUnitCostUsd,
+      cost_basis_usd: match.costBasisUsd,
+      gross_proceeds_usd: match.grossProceedsUsd,
+      exit_fee_usd: match.exitFeeUsd,
+      net_proceeds_usd: match.netProceedsUsd,
+      realized_pnl_usd: match.realizedPnlUsd,
+      acquired_at: new Date(match.acquiredAt).toISOString(),
+      closed_at: new Date(match.closedAt).toISOString(),
+      holding_seconds: match.holdingSeconds,
+      sale_fully_matched: match.saleFullyMatched,
+      sale_basis_fully_known: match.saleBasisFullyKnown,
+      accounting_version: "fifo-v2-decimal",
+    })),
   });
   if (replaceError) throw new Error(`Could not atomically replace wallet accounting state: ${replaceError.message}`);
 
+  const valuation = await valueWalletPortfolio(walletId, fifo.positions, fifo.realizedPnlUsd);
+  const accountingHistoryComplete = replayCoverageComplete &&
+    decimalCompare(fifo.unmatchedSaleQuantity, "0") === 0 &&
+    decimalCompare(fifo.unknownBasisSoldQuantity, "0") === 0 &&
+    decimalCompare(fifo.unmatchedTransferOutQuantity, "0") === 0 &&
+    decimalCompare(valuation.unknownBasisQuantity, "0") === 0 &&
+    valuation.unpricedPositionCount === 0;
+  const scored = scoreTrader({
+    ...fifo,
+    coverageRatio: accountingHistoryComplete ? fifo.coverageRatio : 0,
+  });
+
   const scoreReason = (unsupportedSwapCount ?? 0) > 0
     ? `Accounting excludes ${unsupportedSwapCount} token-to-token or multi-leg swap events; wallet is not rankable yet.`
-    : scored.reason;
+    : !accountingHistoryComplete
+      ? "Accounting reconciliation is incomplete: unmatched activity, unknown basis or unpriced inventory remains."
+      : scored.reason;
 
   const metrics = {
     wallet_id: walletId,
@@ -159,22 +199,21 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     .upsert(metrics, { onConflict: "wallet_id" });
   if (metricsError) throw new Error(metricsError.message);
 
-  const valuation = await valueWalletPortfolio(walletId, fifo.positions, fifo.realizedPnlUsd);
   const warnings = [
     ...(accountingHistoryComplete ? [] : ["Indexed history or normalized accounting coverage is incomplete."]),
     ...((unsupportedSwapCount ?? 0) > 0 ? [`Unsupported swap events: ${unsupportedSwapCount}.`] : []),
-    ...(fifo.unmatchedSaleQuantity > 0 ? [`Unmatched sale quantity: ${fifo.unmatchedSaleQuantity}.`] : []),
-    ...(fifo.unknownBasisSoldQuantity > 0 ? [`Sold quantity with unknown basis: ${fifo.unknownBasisSoldQuantity}.`] : []),
-    ...(fifo.unmatchedTransferOutQuantity > 0 ? [`Unmatched transfer-out quantity: ${fifo.unmatchedTransferOutQuantity}.`] : []),
+    ...(decimalCompare(fifo.unmatchedSaleQuantity, "0") > 0 ? [`Unmatched sale quantity: ${fifo.unmatchedSaleQuantity}.`] : []),
+    ...(decimalCompare(fifo.unknownBasisSoldQuantity, "0") > 0 ? [`Sold quantity with unknown basis: ${fifo.unknownBasisSoldQuantity}.`] : []),
+    ...(decimalCompare(fifo.unmatchedTransferOutQuantity, "0") > 0 ? [`Unmatched transfer-out quantity: ${fifo.unmatchedTransferOutQuantity}.`] : []),
     ...valuation.warnings,
   ];
   const reconciliationStatus = !replayComplete
     ? "capped"
-    : accountingHistoryComplete && fifo.unmatchedSaleQuantity === 0 && fifo.unknownBasisSoldQuantity === 0 && fifo.unmatchedTransferOutQuantity === 0 && valuation.unpricedPositionCount === 0 && valuation.unknownBasisQuantity === 0
+    : accountingHistoryComplete && decimalCompare(fifo.unmatchedSaleQuantity, "0") === 0 && decimalCompare(fifo.unknownBasisSoldQuantity, "0") === 0 && decimalCompare(fifo.unmatchedTransferOutQuantity, "0") === 0 && valuation.unpricedPositionCount === 0 && decimalCompare(valuation.unknownBasisQuantity, "0") === 0
       ? "complete" : "incomplete";
   const { error: reconciliationError } = await db.from("accounting_reconciliation").insert({
     wallet_id: walletId,
-    accounting_version: "fifo-v1",
+    accounting_version: "fifo-v2-decimal",
     event_count: trades.length,
     unsupported_swap_count: unsupportedSwapCount ?? 0,
     unmatched_sale_quantity: fifo.unmatchedSaleQuantity,
@@ -285,18 +324,18 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
 
       const kind = String(parsed.type).toLowerCase();
       if (!["buy", "sell", "swap", "transfer_in", "transfer_out"].includes(kind)) continue;
-      const amount = numeric(parsed.tokenAmount);
-      const quoteAmount = numeric(parsed.quoteAmount);
+      const amount = decimalString(parsed.tokenAmount);
+      const quoteAmount = decimalString(parsed.quoteAmount);
       const mint = typeof parsed.mint === "string" ? parsed.mint : "";
-      if (!amount || amount <= 0 || !isSolanaAddress(mint)) continue;
+      if (!amount || decimalCompare(amount, "0") <= 0 || !isSolanaAddress(mint)) continue;
 
       const quoteAsset = typeof parsed.quote === "string" ? parsed.quote.toUpperCase() : "";
       const valueUsd = quoteAsset && quoteAmount !== null
         ? await quoteValueUsd(quoteAsset, quoteAmount, blockTime)
         : null;
-      // Helius meta.fee is denominated in lamports. Missing fee metadata stays unknown.
-      const feeLamports = numeric(tx.meta?.fee);
-      const feeSol = feeLamports === null ? null : feeLamports / 1_000_000_000;
+      // Helius meta.fee is denominated in lamports. Preserve the integer as a decimal string.
+      const feeLamports = decimalString(tx.meta?.fee);
+      const feeSol = feeLamports === null ? null : decimalDiv(feeLamports, "1000000000", 9);
       const feeUsd = await feeValueUsd(feeSol, blockTime);
 
       parsedRows.push({
@@ -305,11 +344,12 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
         signature,
         kind,
         mint,
+        leg_index: 0,
         token_amount: amount,
         quote_asset: quoteAsset || null,
         quote_amount: quoteAmount,
         quote_value_usd: valueUsd,
-        fee_sol: feeSol ?? 0,
+        fee_sol: feeSol ?? "0",
         fee_usd: feeUsd,
         block_time: new Date(blockTime * 1000).toISOString(),
         pnl_eligible: kind === "buy" || kind === "sell",
@@ -320,7 +360,7 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
     if (parsedRows.length) {
       const { error: swapsError } = await db
         .from("swaps")
-        .upsert(parsedRows, { onConflict: "wallet_id,signature" });
+        .upsert(parsedRows, { onConflict: "wallet_id,signature,leg_index" });
       if (swapsError) throw new Error(`Could not persist normalized wallet activity: ${swapsError.message}`);
       tradeCount = parsedRows.filter((row) => row.kind === "buy" || row.kind === "sell").length;
     }

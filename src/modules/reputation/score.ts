@@ -1,6 +1,7 @@
+import { decimalToNumber } from "@/lib/decimal";
 import type { FifoResult } from "@/modules/accounting/fifo";
 
-export const REPUTATION_MODEL_VERSION = "2026-12-29-v1";
+export const REPUTATION_MODEL_VERSION = "2026-12-29-v2";
 export const MIN_CLOSED_TRADES = 20;
 export const MIN_DATA_COVERAGE = 0.9;
 
@@ -46,9 +47,9 @@ export function scoreTrader(result: FifoResult): ReputationResult {
     };
   }
 
-  const roi = result.realizedCostBasisUsd > 0
-    ? result.realizedPnlUsd / result.realizedCostBasisUsd
-    : 0;
+  const realizedPnl = decimalToNumber(result.realizedPnlUsd);
+  const realizedCostBasis = decimalToNumber(result.realizedCostBasisUsd);
+  const roi = realizedCostBasis > 0 ? realizedPnl / realizedCostBasis : 0;
   const performanceScore = clamp(50 + roi * 25);
   const profitFactor = result.profitFactor === null ? 3 : result.profitFactor;
   const consistencyScore = clamp((result.winRate ?? 0) * 100);

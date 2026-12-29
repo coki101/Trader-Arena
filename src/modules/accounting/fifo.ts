@@ -1,39 +1,76 @@
+import {
+  decimal,
+  decimalAdd,
+  decimalCompare,
+  decimalDiv,
+  decimalMax,
+  decimalMin,
+  decimalMul,
+  decimalSub,
+  decimalToNumber,
+  type DecimalInput,
+} from "@/lib/decimal";
+
 export type TradeKind = "buy" | "sell" | "transfer_in" | "transfer_out";
 
 export type AccountingTrade = {
   signature: string;
+  legIndex?: number;
   kind: TradeKind;
   mint: string;
-  tokenAmount: number;
-  valueUsd: number | null;
-  feeUsd: number | null;
+  tokenAmount: DecimalInput;
+  valueUsd: DecimalInput | null;
+  feeUsd: DecimalInput | null;
   time: number;
 };
 
 export type OpenLot = {
   mint: string;
   signature: string;
+  legIndex: number;
   acquiredAt: number;
-  remainingQty: number;
-  unitCostUsd: number | null;
+  remainingQty: string;
+  unitCostUsd: string | null;
 };
 
 export type PositionResult = {
   mint: string;
-  quantity: number;
-  knownCostBasisUsd: number;
-  unknownBasisQuantity: number;
-  realizedPnlUsd: number;
-  matchedQuantity: number;
+  quantity: string;
+  knownCostBasisUsd: string;
+  unknownBasisQuantity: string;
+  realizedPnlUsd: string;
+  matchedQuantity: string;
+};
+
+export type RealizedTradeMatch = {
+  mint: string;
+  buySignature: string;
+  buyLegIndex: number;
+  sellSignature: string;
+  sellLegIndex: number;
+  matchIndex: number;
+  quantity: string;
+  entryUnitCostUsd: string;
+  costBasisUsd: string;
+  grossProceedsUsd: string;
+  exitFeeUsd: string;
+  netProceedsUsd: string;
+  realizedPnlUsd: string;
+  acquiredAt: number;
+  closedAt: number;
+  holdingSeconds: number;
+  saleFullyMatched: boolean;
+  saleBasisFullyKnown: boolean;
 };
 
 export type FifoResult = {
   positions: PositionResult[];
   openLots: OpenLot[];
-  realizedPnlUsd: number;
-  realizedCostBasisUsd: number;
-  grossProfitUsd: number;
-  grossLossUsd: number;
+  realizedMatches: RealizedTradeMatch[];
+  realizedPnlUsd: string;
+  realizedCostBasisUsd: string;
+  grossProfitUsd: string;
+  grossLossUsd: string;
   profitFactor: number | null;
   closedTrades: number;
   wins: number;
@@ -42,219 +79,290 @@ export type FifoResult = {
   eligibleTrades: number;
   fullyPricedTrades: number;
   coverageRatio: number;
-  unmatchedSaleQuantity: number;
-  unknownBasisSoldQuantity: number;
-  unmatchedTransferOutQuantity: number;
+  unmatchedSaleQuantity: string;
+  unknownBasisSoldQuantity: string;
+  unmatchedTransferOutQuantity: string;
 };
 
 type MutableLot = OpenLot;
-type MutablePosition = PositionResult;
+type MutablePosition = {
+  mint: string;
+  unknownBasisQuantity: string;
+  realizedPnlUsd: string;
+  matchedQuantity: string;
+};
 
-const EPSILON = 1e-10;
-const finitePositive = (value: number | null): value is number =>
-  value !== null && Number.isFinite(value) && value > 0;
+const ZERO = "0";
+const EPSILON = "0.00000000000000000001";
+const positive = (value: DecimalInput) => decimalCompare(value, ZERO) > 0;
+const finiteDecimal = (value: DecimalInput | null): value is DecimalInput => {
+  if (value === null) return false;
+  try {
+    const number = decimalToNumber(value);
+    return Number.isFinite(number);
+  } catch {
+    return false;
+  }
+};
 
 export function calculateFifo(input: AccountingTrade[]): FifoResult {
-  // Database uniqueness is the primary guard; this second guard makes replay
-  // resilient to accidentally duplicated rows supplied by a caller.
   const seenEvents = new Set<string>();
   const trades = input.filter((trade) => {
-    const key = `${trade.signature}:${trade.mint}:${trade.kind}`;
+    const key = `${trade.signature}:${trade.legIndex ?? 0}:${trade.mint}:${trade.kind}`;
     if (seenEvents.has(key)) return false;
     seenEvents.add(key);
     return true;
-  }).sort((a, b) => a.time - b.time || a.signature.localeCompare(b.signature));
+  }).sort((a, b) =>
+    a.time - b.time ||
+    a.signature.localeCompare(b.signature) ||
+    (a.legIndex ?? 0) - (b.legIndex ?? 0),
+  );
+
   const lots = new Map<string, MutableLot[]>();
   const positions = new Map<string, MutablePosition>();
-  let realizedPnlUsd = 0;
-  let realizedCostBasisUsd = 0;
-  let grossProfitUsd = 0;
-  let grossLossUsd = 0;
+  const realizedMatches: RealizedTradeMatch[] = [];
+  let realizedPnlUsd = ZERO;
+  let realizedCostBasisUsd = ZERO;
+  let grossProfitUsd = ZERO;
+  let grossLossUsd = ZERO;
   let closedTrades = 0;
   let wins = 0;
-  let equity = 0;
-  let peak = 0;
+  let equity = ZERO;
+  let peak = ZERO;
   let maxDrawdownPct = 0;
-  let unmatchedSaleQuantity = 0;
-  let unknownBasisSoldQuantity = 0;
-  let unmatchedTransferOutQuantity = 0;
+  let unmatchedSaleQuantity = ZERO;
+  let unknownBasisSoldQuantity = ZERO;
+  let unmatchedTransferOutQuantity = ZERO;
   let fullyPricedTrades = 0;
 
   const positionFor = (mint: string): MutablePosition => {
     let position = positions.get(mint);
     if (!position) {
-      position = {
-        mint,
-        quantity: 0,
-        knownCostBasisUsd: 0,
-        unknownBasisQuantity: 0,
-        realizedPnlUsd: 0,
-        matchedQuantity: 0,
-      };
+      position = { mint, unknownBasisQuantity: ZERO, realizedPnlUsd: ZERO, matchedQuantity: ZERO };
       positions.set(mint, position);
     }
     return position;
   };
 
   for (const trade of trades) {
-    if (
-      !trade.signature ||
-      !trade.mint ||
-      !Number.isFinite(trade.tokenAmount) ||
-      trade.tokenAmount <= 0 ||
-      !Number.isFinite(trade.time)
-    ) continue;
+    let quantity: string;
+    try {
+      quantity = decimal(trade.tokenAmount);
+    } catch {
+      continue;
+    }
+    if (!trade.signature || !trade.mint || !positive(quantity) || !Number.isFinite(trade.time)) continue;
 
     const position = positionFor(trade.mint);
     const tokenLots = lots.get(trade.mint) ?? [];
     lots.set(trade.mint, tokenLots);
+    const legIndex = trade.legIndex ?? 0;
 
     if (trade.kind === "transfer_in") {
-      // An external deposit creates inventory with unknown original acquisition basis.
       tokenLots.push({
         mint: trade.mint,
         signature: trade.signature,
+        legIndex,
         acquiredAt: trade.time,
-        remainingQty: trade.tokenAmount,
+        remainingQty: quantity,
         unitCostUsd: null,
       });
-      position.unknownBasisQuantity += trade.tokenAmount;
+      position.unknownBasisQuantity = decimalAdd(position.unknownBasisQuantity, quantity);
       continue;
     }
 
     if (trade.kind === "transfer_out") {
-      // An external withdrawal removes FIFO inventory but is never a taxable sale/PnL event.
-      let remainingTransfer = trade.tokenAmount;
-      while (remainingTransfer > EPSILON && tokenLots.length > 0) {
+      let remainingTransfer = quantity;
+      while (decimalCompare(remainingTransfer, EPSILON) > 0 && tokenLots.length > 0) {
         const lot = tokenLots[0]!;
-        const consumed = Math.min(lot.remainingQty, remainingTransfer);
-        if (consumed <= EPSILON) {
+        const consumed = decimalMin(lot.remainingQty, remainingTransfer);
+        if (decimalCompare(consumed, EPSILON) <= 0) {
           tokenLots.shift();
           continue;
         }
-        remainingTransfer -= consumed;
-        lot.remainingQty -= consumed;
+        remainingTransfer = decimalSub(remainingTransfer, consumed);
+        lot.remainingQty = decimalSub(lot.remainingQty, consumed);
         if (lot.unitCostUsd === null) {
-          position.unknownBasisQuantity = Math.max(0, position.unknownBasisQuantity - consumed);
+          position.unknownBasisQuantity = decimalMax(ZERO, decimalSub(position.unknownBasisQuantity, consumed));
         }
-        if (lot.remainingQty <= EPSILON) tokenLots.shift();
+        if (decimalCompare(lot.remainingQty, EPSILON) <= 0) tokenLots.shift();
       }
-      unmatchedTransferOutQuantity += Math.max(0, remainingTransfer);
+      unmatchedTransferOutQuantity = decimalAdd(
+        unmatchedTransferOutQuantity,
+        decimalMax(ZERO, remainingTransfer),
+      );
       continue;
     }
 
-    const feeKnown = trade.feeUsd !== null && Number.isFinite(trade.feeUsd) && trade.feeUsd >= 0;
-    const valueKnown = finitePositive(trade.valueUsd);
-
+    const feeKnown = finiteDecimal(trade.feeUsd) && decimalCompare(trade.feeUsd, ZERO) >= 0;
+    const valueKnown = finiteDecimal(trade.valueUsd) && positive(trade.valueUsd);
     if (trade.kind === "buy") {
       const knownBasis = valueKnown && feeKnown;
-      const totalCost = knownBasis ? trade.valueUsd! + trade.feeUsd! : null;
+      const totalCost = knownBasis ? decimalAdd(trade.valueUsd!, trade.feeUsd!) : null;
       tokenLots.push({
         mint: trade.mint,
         signature: trade.signature,
+        legIndex,
         acquiredAt: trade.time,
-        remainingQty: trade.tokenAmount,
-        unitCostUsd: knownBasis ? totalCost! / trade.tokenAmount : null,
+        remainingQty: quantity,
+        unitCostUsd: totalCost === null ? null : decimalDiv(totalCost, quantity),
       });
-      if (!knownBasis) position.unknownBasisQuantity += trade.tokenAmount;
+      if (!knownBasis) position.unknownBasisQuantity = decimalAdd(position.unknownBasisQuantity, quantity);
       else fullyPricedTrades += 1;
       continue;
     }
 
-    const netProceeds = valueKnown && feeKnown ? trade.valueUsd! - trade.feeUsd! : null;
-    const totalSaleQuantity = trade.tokenAmount;
-    let remainingToSell = trade.tokenAmount;
-    let matchedQuantity = 0;
-    let knownMatchedQuantity = 0;
-    let matchedKnownBasis = 0;
-    let salePnl = 0;
+    const netProceeds = valueKnown && feeKnown
+      ? decimalSub(trade.valueUsd!, trade.feeUsd!)
+      : null;
+    const totalSaleQuantity = quantity;
+    let remainingToSell = quantity;
+    let matchedQuantity = ZERO;
+    let knownMatchedQuantity = ZERO;
+    let matchedKnownBasis = ZERO;
+    let salePnl = ZERO;
     let saleHasUnknownBasis = false;
-    let saleValueUnknown = netProceeds === null;
+    let matchIndex = 0;
 
-    while (remainingToSell > EPSILON && tokenLots.length > 0) {
+    while (decimalCompare(remainingToSell, EPSILON) > 0 && tokenLots.length > 0) {
       const lot = tokenLots[0]!;
-      const consumed = Math.min(lot.remainingQty, remainingToSell);
-      if (consumed <= EPSILON) {
+      const consumed = decimalMin(lot.remainingQty, remainingToSell);
+      if (decimalCompare(consumed, EPSILON) <= 0) {
         tokenLots.shift();
         continue;
       }
 
-      matchedQuantity += consumed;
-      remainingToSell -= consumed;
+      matchedQuantity = decimalAdd(matchedQuantity, consumed);
+      remainingToSell = decimalSub(remainingToSell, consumed);
+      const proceedsShare = valueKnown
+        ? decimalMul(trade.valueUsd!, decimalDiv(consumed, totalSaleQuantity))
+        : null;
+      const feeShare = feeKnown
+        ? decimalMul(trade.feeUsd!, decimalDiv(consumed, totalSaleQuantity))
+        : null;
 
       if (lot.unitCostUsd === null) {
         saleHasUnknownBasis = true;
-        unknownBasisSoldQuantity += consumed;
+        unknownBasisSoldQuantity = decimalAdd(unknownBasisSoldQuantity, consumed);
+        position.unknownBasisQuantity = decimalMax(ZERO, decimalSub(position.unknownBasisQuantity, consumed));
       } else {
-        const cost = consumed * lot.unitCostUsd;
-        knownMatchedQuantity += consumed;
-        matchedKnownBasis += cost;
-        position.knownCostBasisUsd = Math.max(0, position.knownCostBasisUsd - cost);
-        if (netProceeds !== null) {
-          const proceedsShare = netProceeds * (consumed / totalSaleQuantity);
-          salePnl += proceedsShare - cost;
+        const cost = decimalMul(consumed, lot.unitCostUsd);
+        knownMatchedQuantity = decimalAdd(knownMatchedQuantity, consumed);
+        matchedKnownBasis = decimalAdd(matchedKnownBasis, cost);
+        if (netProceeds !== null && proceedsShare !== null && feeShare !== null) {
+          const netShare = decimalSub(proceedsShare, feeShare);
+          const pnl = decimalSub(netShare, cost);
+          salePnl = decimalAdd(salePnl, pnl);
+          realizedMatches.push({
+            mint: trade.mint,
+            buySignature: lot.signature,
+            buyLegIndex: lot.legIndex,
+            sellSignature: trade.signature,
+            sellLegIndex: legIndex,
+            matchIndex: matchIndex++,
+            quantity: consumed,
+            entryUnitCostUsd: lot.unitCostUsd,
+            costBasisUsd: cost,
+            grossProceedsUsd: proceedsShare,
+            exitFeeUsd: feeShare,
+            netProceedsUsd: netShare,
+            realizedPnlUsd: pnl,
+            acquiredAt: lot.acquiredAt,
+            closedAt: trade.time,
+            holdingSeconds: Math.max(0, Math.floor((trade.time - lot.acquiredAt) / 1000)),
+            saleFullyMatched: false,
+            saleBasisFullyKnown: false,
+          });
         }
       }
 
-      lot.remainingQty -= consumed;
-      if (lot.unitCostUsd === null) {
-        position.unknownBasisQuantity = Math.max(0, position.unknownBasisQuantity - consumed);
-      }
-      if (lot.remainingQty <= EPSILON) tokenLots.shift();
+      lot.remainingQty = decimalSub(lot.remainingQty, consumed);
+      if (decimalCompare(lot.remainingQty, EPSILON) <= 0) tokenLots.shift();
     }
 
-    position.matchedQuantity += matchedQuantity;
-    unmatchedSaleQuantity += Math.max(0, remainingToSell);
+    position.matchedQuantity = decimalAdd(position.matchedQuantity, matchedQuantity);
+    unmatchedSaleQuantity = decimalAdd(unmatchedSaleQuantity, decimalMax(ZERO, remainingToSell));
 
-    if (netProceeds !== null && knownMatchedQuantity > 0) {
-      // Proceeds are apportioned by the sold quantity. Only known-cost lots contribute to recognized PnL.
-      realizedPnlUsd += salePnl;
-      realizedCostBasisUsd += matchedKnownBasis;
-      position.realizedPnlUsd += salePnl;
-      if (salePnl > 0) grossProfitUsd += salePnl;
-      if (salePnl < 0) grossLossUsd += Math.abs(salePnl);
+    if (netProceeds !== null && decimalCompare(knownMatchedQuantity, ZERO) > 0) {
+      realizedPnlUsd = decimalAdd(realizedPnlUsd, salePnl);
+      realizedCostBasisUsd = decimalAdd(realizedCostBasisUsd, matchedKnownBasis);
+      position.realizedPnlUsd = decimalAdd(position.realizedPnlUsd, salePnl);
+      if (decimalCompare(salePnl, ZERO) > 0) grossProfitUsd = decimalAdd(grossProfitUsd, salePnl);
+      if (decimalCompare(salePnl, ZERO) < 0) grossLossUsd = decimalAdd(grossLossUsd, decimalSub(ZERO, salePnl));
     }
 
-    const fullyMatched = remainingToSell <= EPSILON;
-    if (fullyMatched && matchedQuantity > 0 && !saleHasUnknownBasis && !saleValueUnknown && matchedKnownBasis > 0) {
+    const fullyMatched = decimalCompare(remainingToSell, EPSILON) <= 0;
+    const fullyKnownAndPriced = fullyMatched && matchedQuantity !== ZERO &&
+      !saleHasUnknownBasis && netProceeds !== null && decimalCompare(matchedKnownBasis, ZERO) > 0;
+    if (fullyKnownAndPriced) {
       closedTrades += 1;
       fullyPricedTrades += 1;
-      if (salePnl > 0) wins += 1;
-      equity += salePnl;
-      peak = Math.max(peak, equity);
-      if (peak > 0) {
-        maxDrawdownPct = Math.max(maxDrawdownPct, (peak - equity) / peak);
-      } else if (equity < 0) {
+      if (decimalCompare(salePnl, ZERO) > 0) wins += 1;
+      equity = decimalAdd(equity, salePnl);
+      if (decimalCompare(equity, peak) > 0) peak = equity;
+      if (decimalCompare(peak, ZERO) > 0) {
+        const drawdown = decimalToNumber(decimalDiv(decimalSub(peak, equity), peak));
+        maxDrawdownPct = Math.max(maxDrawdownPct, drawdown);
+      } else if (decimalCompare(equity, ZERO) < 0) {
         maxDrawdownPct = 1;
+      }
+    }
+
+    if (fullyKnownAndPriced) {
+      for (let index = realizedMatches.length - matchIndex; index < realizedMatches.length; index += 1) {
+        const match = realizedMatches[index]!;
+        realizedMatches[index] = {
+          ...match,
+          saleFullyMatched: true,
+          saleBasisFullyKnown: true,
+        };
       }
     }
   }
 
+  const resultPositions: PositionResult[] = [];
+  const openLots: OpenLot[] = [];
   for (const [mint, tokenLots] of lots) {
     const position = positionFor(mint);
+    let quantity = ZERO;
+    let knownCostBasisUsd = ZERO;
     for (const lot of tokenLots) {
-      if (lot.remainingQty <= EPSILON) continue;
-      position.quantity += lot.remainingQty;
-      if (lot.unitCostUsd === null) {
-        position.unknownBasisQuantity += 0;
-      } else {
-        position.knownCostBasisUsd += lot.remainingQty * lot.unitCostUsd;
+      if (decimalCompare(lot.remainingQty, EPSILON) <= 0) continue;
+      quantity = decimalAdd(quantity, lot.remainingQty);
+      openLots.push(lot);
+      if (lot.unitCostUsd !== null) {
+        knownCostBasisUsd = decimalAdd(knownCostBasisUsd, decimalMul(lot.remainingQty, lot.unitCostUsd));
       }
+    }
+    if (quantity !== ZERO || position.matchedQuantity !== ZERO || position.realizedPnlUsd !== ZERO) {
+      resultPositions.push({
+        mint,
+        quantity,
+        knownCostBasisUsd,
+        unknownBasisQuantity: position.unknownBasisQuantity,
+        realizedPnlUsd: position.realizedPnlUsd,
+        matchedQuantity: position.matchedQuantity,
+      });
     }
   }
 
   const eligibleTrades = trades.filter((trade) =>
     (trade.kind === "buy" || trade.kind === "sell") &&
-    trade.signature && trade.mint && Number.isFinite(trade.tokenAmount) && trade.tokenAmount > 0,
+    trade.signature && trade.mint &&
+    (() => { try { return positive(trade.tokenAmount); } catch { return false; } })(),
   ).length;
+
   return {
-    positions: [...positions.values()],
-    openLots: [...lots.values()].flat().filter((lot) => lot.remainingQty > EPSILON),
+    positions: resultPositions,
+    openLots,
+    realizedMatches,
     realizedPnlUsd,
     realizedCostBasisUsd,
     grossProfitUsd,
     grossLossUsd,
-    profitFactor: grossLossUsd > 0 ? grossProfitUsd / grossLossUsd : grossProfitUsd > 0 ? null : 0,
+    profitFactor: decimalCompare(grossLossUsd, ZERO) > 0
+      ? decimalToNumber(decimalDiv(grossProfitUsd, grossLossUsd))
+      : decimalCompare(grossProfitUsd, ZERO) > 0 ? null : 0,
     closedTrades,
     wins,
     winRate: closedTrades > 0 ? wins / closedTrades : null,

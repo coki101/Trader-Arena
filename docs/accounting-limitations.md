@@ -1,13 +1,12 @@
-# Accounting limitations
+# Accounting limitations and release gates
 
-1. FIFO uses JavaScript number arithmetic. Use exact decimal arithmetic before tax-grade, institutional or high-value balance reporting.
-2. Current parser stores one normalized event per wallet/signature; complex multi-leg swaps and token-to-token swaps are not decomposed into all token legs.
-3. External transfer basis is unknown unless a future cross-wallet provenance system establishes it.
-4. Historical SOL/USD marks use Birdeye minute midpoint rather than exact execution tick.
-5. DEX Screener spot marks are pool indications, not guaranteed executable prices. Thin liquidity, manipulation, stale pools and no-pool tokens can distort or prevent valuation.
-6. Realized ROI excludes external capital-flow adjustment and should not be compared as a money-weighted or time-weighted portfolio return.
-7. Current drawdown is based on realized PnL events, not complete mark-to-market equity.
-8. Historical snapshots are daily upserts updated by the latest successful accounting rebuild of each UTC day, not end-of-day close prices.
-9. Program-specific parser coverage for Pump.fun, PumpSwap, Raydium and Jupiter requires real transaction fixtures and live verification; no protocol-level completeness claim is made.
-
-10. A daily snapshot is a once-per-UTC-day latest successful sample, not a time-weighted or end-of-day valuation.
+1. **Parser output precision:** core accounting is base-10 decimal, but if the upstream Blixtrade parser has already converted a raw on-chain quantity to a JavaScript number before returning it, lost precision cannot be restored. Raw integer balance-delta ingestion should replace that boundary before claiming full chain-unit precision.
+2. **Multi-leg swaps:** migration 008 supports per-signature legs and the FIFO replay can process multiple legs, but the currently integrated parser still emits a single dominant leg. Token-to-token and ambiguous swap records are excluded from FIFO and make the accounting reconciliation incomplete.
+3. **Cross-wallet transfers:** external deposits have unknown basis. Basis transfer across linked wallets is not implemented, so those wallets are withheld from fully reconciled rankings.
+4. **Historical marks:** SOL/USD trade valuation uses Birdeye's minute midpoint, not an execution-level tick.
+5. **Current marks:** DEX Screener pool prices are indicative, not executable liquidation quotes. Thin liquidity, manipulation, stale pools and tokens without a qualifying pool can distort or prevent valuation.
+6. **Returns:** realized ROI is realized PnL divided by known cost basis sold. It is not money-weighted or time-weighted portfolio return and does not adjust for deposits/withdrawals.
+7. **Drawdown:** maximum drawdown is calculated from cumulative realized-PnL events, not mark-to-market portfolio equity.
+8. **Snapshots:** one snapshot per UTC day is updated by the latest successful rebuild of that day. It is not continuous equity and is not guaranteed to be an end-of-day close.
+9. **Protocol coverage:** Pump.fun, PumpSwap, Raydium and Jupiter require verified real transaction fixtures and live data validation. The current implementation does not claim complete protocol coverage.
+10. **Deployment verification:** migration 008 must be applied on the Supabase project and Helius/Birdeye/DexScreener workflows tested with configured credentials. GitHub Actions and a live database run are separate acceptance checks; code committed to main does not prove those external checks passed.

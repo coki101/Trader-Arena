@@ -17,6 +17,13 @@ type WalletPayload = {
     realized_pnl_usd: number | string;
     realized_cost_basis_usd: number | string;
     closed_trades: number;
+    eligible_trades: number;
+    fully_priced_trades: number;
+    profit_factor: number | string | null;
+    reputation_score: number | null;
+    confidence_score: number | string | null;
+    score_version: string | null;
+    score_reason: string | null;
     wins: number;
     win_rate: number | string | null;
     max_drawdown_pct: number | string | null;
@@ -109,6 +116,7 @@ export default function TraderProfilePage() {
         <article className="stat-card"><div className="stat-label">Total PnL</div><div className="stat-value">{data.positions.length === 0 ? usd(metrics?.realized_pnl_usd) : data.portfolio?.unrealized_pnl_usd == null || data.portfolio.is_stale ? "—" : usd(Number(metrics?.realized_pnl_usd ?? 0) + Number(data.portfolio.unrealized_pnl_usd))}</div><div className="stat-foot">Realized + estimated unrealized PnL</div></article>
         <article className="stat-card"><div className="stat-label">Realized ROI</div><div className="stat-value">{metrics?.realized_cost_basis_usd && Number(metrics.realized_cost_basis_usd) > 0 ? (Number(metrics.realized_pnl_usd) / Number(metrics.realized_cost_basis_usd) * 100).toFixed(2) + "%" : "—"}</div><div className="stat-foot">Realized PnL / known cost basis sold</div></article>
         <article className="stat-card"><div className="stat-label">Win rate</div><div className="stat-value">{metrics?.win_rate == null ? "—" : (Number(metrics.win_rate) * 100).toFixed(1) + "%"}</div><div className="stat-foot">{metrics?.wins ?? 0} wins / {metrics?.closed_trades ?? 0} priced exits</div></article>
+        <article className="stat-card"><div className="stat-label">Profit factor</div><div className="stat-value">{metrics?.profit_factor == null ? "—" : Number(metrics.profit_factor).toFixed(2)}</div><div className="stat-foot">Gross recognized profit / gross recognized loss</div></article>
         <article className="stat-card"><div className="stat-label">Open positions</div><div className="stat-value">{data.positions.length}</div><div className="stat-foot">Unpriced positions remain visible</div></article>
       </div>
 
@@ -118,6 +126,10 @@ export default function TraderProfilePage() {
         <div className="detail-row"><span className="muted">Indexed transactions</span><strong>{data.wallet.indexed_transactions}</strong></div>
         <div className="detail-row"><span className="muted">History complete</span><strong>{data.wallet.history_complete && metrics?.history_complete ? "Yes" : "No / capped"}</strong></div>
         <div className="detail-row"><span className="muted">Accounting coverage</span><strong>{metrics?.coverage_ratio == null ? "—" : (Number(metrics.coverage_ratio) * 100).toFixed(1) + "%"}</strong></div>
+        <div className="detail-row"><span className="muted">Reputation score</span><strong>{metrics?.reputation_score ?? "Not eligible"}</strong></div>
+        <div className="detail-row"><span className="muted">Score confidence / model</span><strong>{metrics?.confidence_score == null ? "—" : Number(metrics.confidence_score).toFixed(1) + "%"} · {metrics?.score_version ?? "—"}</strong></div>
+        <div className="detail-row"><span className="muted">Priced events</span><strong>{metrics?.fully_priced_trades ?? 0} / {metrics?.eligible_trades ?? 0}</strong></div>
+        {metrics?.score_reason ? <div className="inline-message">{metrics.score_reason}</div> : null}
         <div className="detail-row"><span className="muted">Portfolio price freshness</span><strong>{!data.portfolio ? "Unavailable" : data.portfolio.is_stale ? "STALE · over 15 minutes" : "Current · under 15 minutes"}</strong></div>
         <div className="detail-row"><span className="muted">Maximum realized-PnL drawdown</span><strong>{metrics?.max_drawdown_pct == null ? "—" : (Number(metrics.max_drawdown_pct) * 100).toFixed(1) + "%"}</strong></div>
         <div className="detail-row"><span className="muted">Last synchronization</span><strong>{data.wallet.last_synced_at ? new Date(data.wallet.last_synced_at).toLocaleString() : "—"}</strong></div>

@@ -1,14 +1,12 @@
 # PnL metrics and definitions
 
-- Realized PnL: sum of recognized matched sell proceeds less matched known acquisition cost.
-- Unrealized PnL: current market mark less remaining known cost basis, only for known-basis quantity.
-- Portfolio value: sum of priced open-token quantities × current USD mark. Partial valuation is labelled and unpriced positions are excluded from the subtotal.
-- ROI: realized PnL / realized known cost basis. It is not total return on contributed capital.
-- Win rate: fully matched, fully priced sell events with positive recognized PnL / fully matched, fully priced sell events.
-- Closed trades: fully matched, fully priced sell events. It is not guaranteed to represent user-intended round trips.
-- Profit factor: gross recognized realized profit / absolute gross recognized realized loss. Null when there are profits but no losses.
-- Maximum drawdown: current FIFO module computes drawdown over cumulative realized PnL events, not mark-to-market portfolio equity. Treat it as realized-PnL drawdown only.
-- Average holding time, daily/weekly returns and capital-flow-adjusted ROI are not yet available.
-- Exposure concentration is not yet available; position value is available only when a valid current price is returned.
-
-Metrics are withheld or labelled incomplete when history is capped, unsupported swap events exist, or price/basis coverage is missing.
+- **Realized PnL:** recognized matched lot sale proceeds less matched known acquisition cost and allocated exit fee.
+- **Unrealized PnL:** current mark less known remaining cost basis, only for known-basis inventory.
+- **Portfolio value:** sum of priced open-token quantities multiplied by current USD pool mark. Partial valuation is labelled; unpriced positions remain excluded from the subtotal.
+- **Realized ROI:** realized PnL / known cost basis sold. It is not total return on contributed capital and is not capital-flow adjusted.
+- **Win rate:** positive fully matched, fully priced sell events / fully matched, fully priced sell events.
+- **Closed trades:** fully matched, fully priced sell events whose acquisition basis is known. The persistent ledger stores each sale-to-acquisition-lot match; one sale can produce multiple rows.
+- **Profit factor:** gross recognized realized profit / absolute gross recognized realized loss. It is null when there are profits but no losses.
+- **Maximum drawdown:** drawdown over cumulative realized PnL events, not mark-to-market portfolio equity.
+- **Holding time:** the lot-to-sale ledger records acquisition-to-sale seconds for each matched slice; strategy-level average holding-time analytics are not yet exposed.
+- **Completeness:** wallets with unsupported swaps, unmatched sales/withdrawals, unknown acquisition basis, unpriced open positions or capped history are not eligible for reputation ranking.

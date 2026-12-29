@@ -66,11 +66,14 @@ The service role bypasses RLS. Every route using it must perform explicit author
 
 ## Migration operation
 
-Apply migrations in filename order using the Supabase SQL editor or Supabase CLI. The migration has not been executed against a live Supabase project in this implementation session. Confirm the resulting policies and foreign-key relationships in a staging project before production.
+Apply migrations in filename order using the Supabase SQL editor or Supabase CLI. Migration 008 widens monetary scales, adds per-leg normalized swap identity and the realized FIFO match table, and replaces the aggregate-only accounting RPC with an atomic positions/lots/matches rebuild. The migration has not been executed against a live Supabase project in this implementation session. Confirm the resulting policies and foreign-key relationships in a staging project before production.
 
 
-## Portfolio valuation additions (migration 007)
+## Portfolio and accounting additions (migrations 007–008)
 
 - `trading_positions`: current price, provider source, observed timestamp and unrealized PnL.
 - `portfolio_snapshots.snapshot_day`: UTC daily key used for idempotent daily snapshot upserts.
 - `accounting_reconciliation`: append-only server-only accounting replay status, version, event counts and warnings.
+- `realized_trade_matches`: persisted known-basis FIFO sale allocations, fees, PnL and holding duration.
+- `swaps.leg_index` and `position_lots.source_leg_index`: stable source identity per normalized transaction leg.
+- `replace_wallet_accounting`: service-role-only RPC that atomically rebuilds positions, open lots and closed-match rows.

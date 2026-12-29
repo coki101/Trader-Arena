@@ -7,7 +7,7 @@ All handlers are Next.js App Router route handlers. JSON errors use an error fie
 | GET | /api/health | Public | Shows presence of configuration values, not verified provider connectivity |
 | POST | /api/wallets/track | Supabase user | Registers public address, adds watchlist and queues history |
 | GET | /api/wallets | Supabase user | Lists the caller's watchlist |
-| GET | /api/wallets/:address | Public | Public wallet summary, metrics, open positions and recent normalized activity |
+| GET | /api/wallets/:address | Public | Public wallet summary, metrics, open positions, realized lot-to-sale matches and recent normalized activity |
 | GET | /api/traders | Public | Trader metric directory |
 | GET | /api/leaderboard | Public | Qualified, history-complete, coverage-gated ranking |
 | GET | /api/calls | Public | Recent public Alpha Calls and resolution data |
@@ -73,5 +73,5 @@ The current public listing endpoints have fixed server-side limits (typically 50
 
 ## Portfolio accounting additions
 
-- `GET /api/wallets/{address}`: public wallet accounting metrics, open positions, recent normalized activity, latest portfolio snapshot, daily realized-PnL history, token metadata and latest reconciliation warnings.
+- `GET /api/wallets/{address}`: public wallet accounting metrics, open positions, latest 100 realized FIFO lot-to-sale matches, recent normalized activity, latest portfolio snapshot, daily realized-PnL history, token metadata and latest reconciliation warnings.
 - `POST /api/wallets/{address}/sync`: authenticated request to enqueue a historical backfill or incremental wallet refresh. Existing active jobs are reused; duplicate queue inserts are rejected by the database's partial unique index.
