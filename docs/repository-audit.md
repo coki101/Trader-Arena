@@ -91,4 +91,6 @@ The exact pins are in package.json. A package-lock.json is not yet available bec
 - Upstream test source was inspected for the wallet parser, PnL tracker, and portfolio repository.
 - Trader Arena has a CI workflow that runs typecheck, lint, unit tests and production build on push/PR.
 - GitHub repository content was written through the GitHub API. A local dependency install, Supabase migration execution, Helius live sync and production deployment have not been verified by this audit.
+- The most recent GitHub Actions run was reported as failed, but the job API returned no runner steps or log output (runner ID 0). It is therefore not evidence of a source-level test failure, and it does not verify typecheck, lint, unit tests or build.
+- The implementation runtime could not reach GitHub or the npm registry to clone/install the full project. A package-lock.json has not been generated, so the transitive dependency graph is not yet locked.
 - This document is a source-selection record, not a certification of upstream security or correctness.

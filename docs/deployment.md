@@ -36,7 +36,7 @@ Only the first two are public. Keep every other value in server-only host config
 2. Set Node.js runtime to 22.
 3. Configure all environment variables for Preview and Production as appropriate.
 4. Deploy the application.
-5. Configure the cron secret in project environment. The configured cron schedule is defined in vercel.json and invokes /api/jobs/sync every five minutes.
+5. Configure the cron secret in project environment. The configured cron schedule is defined in vercel.json and invokes /api/jobs/sync every five minutes. Confirm that the selected hosting plan permits this frequency; otherwise use an external scheduler to call the same authenticated endpoint.
 6. Check /api/health for presence of required configuration flags. This endpoint explicitly does not confirm that provider credentials work.
 7. Verify a wallet connection, Supabase signature login, wallet track flow, a live Helius page, Birdeye historical prices, scheduled job recovery and call resolution in Preview before enabling production.
 
