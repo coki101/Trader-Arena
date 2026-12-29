@@ -47,7 +47,10 @@ describe("portfolio valuation persistence", () => {
     expect(result.totalValueUsd).toBeNull();
     expect(withTransaction).toHaveBeenCalledOnce();
     expect(mocks.query).toHaveBeenCalledOnce();
-    expect(String(mocks.query.mock.calls[0]?.[0])).toContain("insert into public.portfolio_snapshots");
+    const snapshotSql = String(mocks.query.mock.calls[0]?.[0]);
+    expect(snapshotSql).toContain("insert into public.portfolio_snapshots as existing");
+    expect(snapshotSql).toContain("existing.total_value_usd");
+    expect(snapshotSql).toContain("existing.captured_at");
     expect(mocks.query.mock.calls.some(([sql]) => String(sql).includes("update public.trading_positions"))).toBe(false);
   });
 
