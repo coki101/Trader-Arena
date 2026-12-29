@@ -175,19 +175,19 @@ export default function TraderProfilePage() {
 
       <section className="section-title"><h2>Closed trade matches</h2><span>FIFO lot-to-sale ledger · latest 100 matches</span></section>
       <section className="panel">
-        {!data.realizedMatches.length ? <div className="empty">No fully priced, known-basis matched exits have been recorded yet.</div> : <div className="table-wrap"><table><thead><tr><th>Closed</th><th>Token</th><th className="numeric">Quantity</th><th className="numeric">Cost basis</th><th className="numeric">Net proceeds</th><th className="numeric">Realized PnL</th><th>Holding</th></tr></thead><tbody>
+        {!data.realizedMatches.length ? <div className="empty">No fully priced, known-basis matched exits have been recorded yet.</div> : <div className="table-wrap"><table><thead><tr><th>Closed</th><th>Token</th><th>Entry → exit</th><th className="numeric">Quantity</th><th className="numeric">Cost basis</th><th className="numeric">Net proceeds</th><th className="numeric">Realized PnL</th><th>Holding</th></tr></thead><tbody>
           {data.realizedMatches.map((match, index) => {
             const token = metadataByMint.get(match.mint);
             const duration = match.holding_seconds < 3600 ? `${Math.floor(match.holding_seconds / 60)}m` : match.holding_seconds < 86400 ? `${(match.holding_seconds / 3600).toFixed(1)}h` : `${(match.holding_seconds / 86400).toFixed(1)}d`;
-            return <tr key={`${match.sell_signature}:${match.sell_leg_index}:${match.mint}:${index}`}><td>{new Date(match.closed_at).toLocaleString()}</td><td><strong>{token?.symbol || match.mint.slice(0, 5) + "…" + match.mint.slice(-5)}</strong></td><td className="numeric">{number(match.quantity)}</td><td className="numeric">{usd(match.cost_basis_usd)}</td><td className="numeric">{usd(match.net_proceeds_usd)}</td><td className="numeric">{usd(match.realized_pnl_usd)}</td><td>{duration}</td></tr>;
+            return <tr key={`${match.sell_signature}:${match.sell_leg_index}:${match.mint}:${index}`}><td>{new Date(match.closed_at).toLocaleString()}</td><td><strong>{token?.symbol || match.mint.slice(0, 5) + "…" + match.mint.slice(-5)}</strong></td><td><a href={`https://solscan.io/tx/${match.buy_signature}`} target="_blank" rel="noreferrer">{match.buy_signature.slice(0, 5)}…</a> → <a href={`https://solscan.io/tx/${match.sell_signature}`} target="_blank" rel="noreferrer">{match.sell_signature.slice(0, 5)}…</a></td><td className="numeric">{number(match.quantity)}</td><td className="numeric">{usd(match.cost_basis_usd)}</td><td className="numeric">{usd(match.net_proceeds_usd)}</td><td className="numeric">{usd(match.realized_pnl_usd)}</td><td>{duration}</td></tr>;
           })}
         </tbody></table></div>}
       </section>
 
       <section className="section-title"><h2>Recent normalized activity</h2><span>Transfers are excluded from trading PnL</span></section>
       <section className="panel">
-        {!data.activity.length ? <div className="empty">No normalized activity yet.</div> : <div className="table-wrap"><table><thead><tr><th>Time</th><th>Type</th><th>Mint</th><th className="numeric">Token amount</th><th className="numeric">Quote USD</th></tr></thead><tbody>
-          {data.activity.map((trade) => <tr key={`${trade.signature}:${trade.leg_index}`}><td>{new Date(trade.block_time).toLocaleString()}</td><td>{trade.kind}</td><td className="wallet-cell">{trade.mint.slice(0, 5)}…{trade.mint.slice(-5)}</td><td className="numeric">{number(trade.token_amount)}</td><td className="numeric">{usd(trade.quote_value_usd)}</td></tr>)}
+        {!data.activity.length ? <div className="empty">No normalized activity yet.</div> : <div className="table-wrap"><table><thead><tr><th>Time</th><th>Type</th><th>Mint</th><th className="numeric">Token amount</th><th className="numeric">Quote USD</th><th>Transaction</th></tr></thead><tbody>
+          {data.activity.map((trade) => <tr key={`${trade.signature}:${trade.leg_index}`}><td>{new Date(trade.block_time).toLocaleString()}</td><td>{trade.kind}</td><td className="wallet-cell">{trade.mint.slice(0, 5)}…{trade.mint.slice(-5)}</td><td className="numeric">{number(trade.token_amount)}</td><td className="numeric">{usd(trade.quote_value_usd)}</td><td><a href={`https://solscan.io/tx/${trade.signature}`} target="_blank" rel="noreferrer">{trade.signature.slice(0, 6)}…</a></td></tr>)}
         </tbody></table></div>}
       </section>
     </>
