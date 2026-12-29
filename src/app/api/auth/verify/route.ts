@@ -13,7 +13,7 @@ const schema = z.object({
 
 function trustedOrigin(request: NextRequest): boolean {
   const origin = request.headers.get("origin");
-  return !origin || origin === new URL(env.NEXT_PUBLIC_APP_URL).origin;
+  return origin === new URL(env.NEXT_PUBLIC_APP_URL).origin;
 }
 
 function cookieOptions() {
@@ -94,7 +94,10 @@ export async function POST(request: NextRequest) {
         [challenge.wallet_address],
       );
       if (linked.rows.length > 1) {
-        throw new Error("This wallet is linked to multiple Trader Arena accounts. Merge the duplicate wallet associations before signing in.");
+        throw Object.assign(
+          new Error("This wallet is linked to multiple Trader Arena accounts. Merge the duplicate wallet associations before signing in."),
+          { status: 409 },
+        );
       }
 
       let profile = linked.rows[0] as { id: string; handle: string | null; display_name: string | null } | undefined;
@@ -128,6 +131,7 @@ export async function POST(request: NextRequest) {
     return response;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Wallet authentication failed.";
-    return NextResponse.json({ error: message }, { status: 503 });
+    const status = (error as { status?: number }).status ?? 503;
+    return NextResponse.json({ error: message }, { status });
   }
 }
