@@ -89,7 +89,7 @@ from public.trading_positions p join public.tracked_wallets w on w.id=p.wallet_i
 where p.quantity>0 and (p.current_price_usd is null or p.unknown_basis_quantity>0)
 order by w.address,p.mint limit 500;
 
-select w.address,r.accounting_version,r.event_count,r.unsupported_swap_count,
+select w.address,r.accounting_version,r.event_count,r.unsupported_swap_count,r.unparsed_transaction_count,
   r.unmatched_sale_quantity,r.unknown_basis_sold_quantity,r.unmatched_transfer_out_quantity,
   r.status,r.warnings,r.created_at
 from public.accounting_reconciliation r join public.tracked_wallets w on w.id=r.wallet_id
