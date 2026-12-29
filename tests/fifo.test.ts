@@ -149,4 +149,22 @@ describe("FIFO accounting", () => {
     expect(result.realizedPnlUsd).toBe("20");
     expect(result.closedTrades).toBe(1);
   });
+
+  it("rebuilds thousands of FIFO lots without changing their close order", () => {
+    const lotCount = 1200;
+    const buys = Array.from({ length: lotCount }, (_, index) =>
+      buy(`bulk-buy-${index}`, "1", "1", index + 1),
+    );
+    const sells = Array.from({ length: lotCount }, (_, index) =>
+      sell(`bulk-sell-${index}`, "1", "1", lotCount + index + 1),
+    );
+
+    const result = calculateFifo([...buys, ...sells]);
+    expect(result.realizedPnlUsd).toBe("0");
+    expect(result.positions[0]?.quantity).toBe("0");
+    expect(result.closedTrades).toBe(lotCount);
+    expect(result.realizedMatches).toHaveLength(lotCount);
+    expect(result.realizedMatches[0]?.buySignature).toBe("bulk-buy-0");
+    expect(result.realizedMatches.at(-1)?.buySignature).toBe("bulk-buy-1199");
+  });
 });
