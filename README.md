@@ -1,44 +1,86 @@
 # Trader Arena
 
-Solana-native trader intelligence: wallet tracking, normalized swaps, auditable FIFO accounting and explainable reputation.
+Trader Arena is a Solana-native trader intelligence MVP: public wallet tracking, normalized on-chain activity, FIFO realized PnL, explainable reputation and social trading primitives.
 
-## Status
+**Repository:** https://github.com/coki101/Trader-Arena
 
-The first implementation slice is being built as a modular Next.js monolith. It prioritizes verified wallet identity, transparent data coverage and reproducible accounting over speculative rankings.
+## What is implemented
+
+- Next.js App Router application with a dark trading-terminal UI.
+- Solana Kit / Wallet Standard wallet connection.
+- Supabase Web3 Auth signed-message login; no transaction signing or custody.
+- Supabase PostgreSQL schema and RLS migration.
+- Helius historical wallet backfill using getTransactionsForAddress.
+- Pinned Blixtrade balance-delta parser for simple buys, sells, swaps and transfers.
+- Birdeye historical token/SOL price marks.
+- Persistent transaction and normalized activity records.
+- FIFO cost-basis calculation that preserves unknown basis and unmatched sales.
+- Versioned reputation score with minimum sample and pricing-coverage gates.
+- Wallet watchlist, public trader profile and qualified leaderboard.
+- Alpha Call publication and expiry resolution.
+- Battle creation and verified-wallet entry.
+- Postgres-backed job queue, cron endpoint, CI workflow and deployment configuration.
+
+## Known product gaps
+
+This is a functional first implementation slice, not yet a production-complete trading reputation platform.
+
+- Wallet ingestion currently performs the initial historical backfill. Continuous incremental refresh of already-synced wallets is not implemented yet.
+- Multi-hop and token-to-token swap accounting remains excluded from PnL.
+- Unrealized mark-to-market and historical portfolio equity snapshots are not yet implemented.
+- Battle result calculation is disabled until comparable period-boundary snapshots exist.
+- Follow/feed/comment/reaction/notification UI and write APIs remain to be built.
+- API pagination and rate limiting remain production gates.
+- Provider credentials, database migrations, live wallet sync and production deployment have not yet been verified in this environment.
+
+See docs/roadmap.md for the next implementation steps and docs/repository-audit.md for upstream choices.
 
 ## Requirements
 
 - Node.js 22+
-- A Supabase project with Solana Web3 authentication enabled
-- A Helius API key for indexed transaction history
-- A Birdeye API key for historical SOL/USD pricing (optional; without it, SOL-denominated trades remain unpriced)
+- Supabase project with Solana Web3 Auth enabled
+- Helius API key
+- Birdeye API key for historical USD pricing (needed for SOL-denominated PnL and Alpha Call resolution)
 
-## Setup
+## Local setup
 
 ```bash
 cp .env.example .env.local
 npm install
+```
+
+Set all required environment values, then apply SQL migrations in supabase/migrations to your Supabase project.
+
+Run the app:
+
+```bash
 npm run dev
 ```
 
-Set the variables described in `.env.example`, then apply the SQL migrations in `supabase/migrations` to your Supabase project.
-
 ## Commands
 
-- `npm run dev` — local development
-- `npm run typecheck` — TypeScript checks
-- `npm run lint` — ESLint
-- `npm run test` — unit tests
-- `npm run build` — production build
+- npm run dev — local development
+- npm run typecheck — TypeScript checks
+- npm run lint — ESLint
+- npm run test — unit tests
+- npm run build — production build
+
+## Required environment variables
+
+- NEXT_PUBLIC_SUPABASE_URL
+- NEXT_PUBLIC_SUPABASE_ANON_KEY
+- SUPABASE_SERVICE_ROLE_KEY
+- HELIUS_API_KEY
+- BIRDEYE_API_KEY
+- CRON_SECRET
+- NEXT_PUBLIC_APP_URL
+
+Only the Supabase URL and anon key are exposed to browser code. All other credentials remain server-only.
 
 ## Accounting policy
 
-Only detected swaps with a defensible quote are classified as buys or sells. Ordinary transfers are not trades. Missing historical prices or acquisition basis remain unknown and reduce coverage; they are never converted into zero-cost profits. Trader reputation is withheld until sample-size and data-quality thresholds are met.
-
-## Limitations
-
-The initial parser is deliberately conservative. Multi-leg token swaps, unpriced SOL quotes and ambiguous balance movements are excluded from comparable PnL until a deterministic valuation path is available. See `docs/` for architecture, source audit and the implementation roadmap.
+Ordinary token transfers are not purchases or sales. Token-to-token swaps, unpriced quotes and unknown acquisition basis are not treated as profitable PnL. Missing historical data remains unknown; scores are withheld unless history is complete, at least 20 fully priced matched exits exist and accounting coverage is at least 90%.
 
 ## License
 
-Application code: MIT. Reused components and exact upstream revisions are listed in `docs/repository-audit.md` and `THIRD_PARTY_NOTICES.md`.
+Application code is MIT. Reused components and exact upstream revisions are documented in THIRD_PARTY_NOTICES.md.
