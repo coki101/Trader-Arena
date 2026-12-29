@@ -10,7 +10,7 @@ const schema = z.object({ address: z.string().trim().min(32).max(44) });
 
 function trustedOrigin(request: NextRequest): boolean {
   const origin = request.headers.get("origin");
-  return !origin || origin === new URL(env.NEXT_PUBLIC_APP_URL).origin;
+  return origin === new URL(env.NEXT_PUBLIC_APP_URL).origin;
 }
 
 export async function POST(request: NextRequest) {
@@ -28,6 +28,8 @@ export async function POST(request: NextRequest) {
 
   try {
     const nonce = randomBytes(24).toString("hex");
+    const issuedAt = new Date();
+    const expiresAt = new Date(issuedAt.getTime() + 5 * 60 * 1000);
     const messageBytes = createSignInMessage({
       domain: new URL(env.NEXT_PUBLIC_APP_URL).host,
       address: parsed.data.address,
@@ -35,14 +37,15 @@ export async function POST(request: NextRequest) {
       uri: env.NEXT_PUBLIC_APP_URL,
       version: "1",
       nonce,
-      issuedAt: new Date().toISOString(),
+      issuedAt: issuedAt.toISOString(),
+      expirationTime: expiresAt.toISOString(),
     });
     const message = new TextDecoder().decode(messageBytes);
     await query("delete from public.wallet_auth_challenges where expires_at < now() or consumed_at is not null");
     await query(
       `insert into public.wallet_auth_challenges(wallet_address, nonce, message, expires_at)
-       values ($1, $2, $3, now() + interval '5 minutes')`,
-      [parsed.data.address, nonce, message],
+       values ($1, $2, $3, $4)`,
+      [parsed.data.address, nonce, message, expiresAt.toISOString()],
     );
     return NextResponse.json({ message }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
