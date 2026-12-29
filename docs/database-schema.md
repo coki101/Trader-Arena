@@ -1,6 +1,6 @@
 # Database schema
 
-Neon PostgreSQL is the only persistence layer. The initial Neon baseline is db/migrations/0001_neon_baseline.sql.
+Neon PostgreSQL is the only persistence layer. The initial Neon baseline is `db/migrations/0001_neon_baseline.sql`; subsequent versioned changes, including `0002_accounting_replay_index.sql`, are applied in order.
 
 Apply it with npm run db:push. Applied versions are tracked in public.schema_migrations.
 
@@ -17,7 +17,7 @@ Apply it with npm run db:push. Applied versions are tracked in public.schema_mig
 ## Chain history and accounting
 
 - transactions: raw indexed transaction envelope and normalization outcome. Unique key (wallet_id, signature).
-- swaps: parser-normalized trade or transfer record, identified by (wallet_id, signature, leg_index). Kind is buy, sell, swap, transfer_in or transfer_out.
+- swaps: parser-normalized trade or transfer record, identified by (wallet_id, signature, leg_index). Kind is buy, sell, swap, transfer_in or transfer_out. A composite wallet/time/signature/leg index supports bounded FIFO replay.
 - trading_positions: current aggregate position per wallet/mint, known cost basis, unknown basis and market valuation.
 - portfolio_snapshots: daily portfolio valuation, realized/unrealized PnL and unpriced-position counts.
 - token_metadata: cached token identity and source.
