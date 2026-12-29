@@ -182,6 +182,8 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
       peak = Math.max(peak, equity);
       if (peak > 0) {
         maxDrawdownPct = Math.max(maxDrawdownPct, (peak - equity) / peak);
+      } else if (equity < 0) {
+        maxDrawdownPct = 1;
       }
     }
   }
@@ -202,11 +204,6 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
   const eligibleTrades = trades.filter((trade) =>
     trade.signature && trade.mint && Number.isFinite(trade.tokenAmount) && trade.tokenAmount > 0,
   ).length;
-  fullyPricedTrades = trades.filter((trade) =>
-    finitePositive(trade.valueUsd) && trade.feeUsd !== null &&
-    Number.isFinite(trade.feeUsd) && trade.feeUsd >= 0,
-  ).length;
-
   return {
     positions: [...positions.values()],
     openLots: [...lots.values()].flat().filter((lot) => lot.remainingQty > EPSILON),
