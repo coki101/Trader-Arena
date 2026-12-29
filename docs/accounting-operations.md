@@ -30,9 +30,9 @@ The CLI queues one wallet job per tracked wallet and calls the existing authenti
 
 ## Data-quality audit and Solscan evidence
 
-Run `npm run accounting:audit`. It writes reports/accounting-audit.json and reports/solscan-reconciliation.csv. It counts unsupported swap records, successful transactions not normalized, buys/sells without USD quote or USD fee, open positions without market price, positions with unknown basis, and wallets with missing/incomplete reconciliation.
+Run `npm run accounting:audit`. It writes reports/accounting-audit.json and reports/solscan-reconciliation.csv. Run `npm run accounting:verify-chain -- --limit=50` to compare recent normalized token amounts and network fees against Helius getTransaction raw balance metadata. It writes reports/chain-reconciliation.json and includes a Solscan link for every signature. It counts unsupported swap records, successful transactions not normalized, buys/sells without USD quote or USD fee, open positions without market price, positions with unknown basis, and wallets with missing/incomplete reconciliation.
 
-The CSV contains Solscan links for normalized buys/sells and FIFO matches. These links are evidence for manual inspection; the script does not claim an automated Solscan API validation. Compare token mints, raw token amounts, quote transfers, network fees and timestamps against on-chain transaction details. Independently recompute entry cost, exit proceeds and realized PnL on representative trades. Keep any mismatches or parser-unsupported transactions excluded from rankings.
+The CSV and chain report contain Solscan links for normalized buys/sells and FIFO matches. The chain audit independently reads raw Helius transaction balance deltas and fees, but it does not fetch Solscan API data or validate USD execution prices; open the Solscan links for a second explorer check. Compare token mints, raw token amounts, quote transfers, network fees and timestamps against on-chain transaction details. Independently recompute entry cost, exit proceeds and realized PnL on representative trades. Keep any mismatches or parser-unsupported transactions excluded from rankings.
 
 ## TypeScript, lint and tests
 
