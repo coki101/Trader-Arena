@@ -19,6 +19,10 @@ export type HeliusTransaction = {
   [key: string]: unknown;
 };
 
+export function isSuccessfulHeliusTransaction(tx: HeliusTransaction): boolean {
+  return tx.meta?.err == null;
+}
+
 export type HeliusHistoryPage = {
   data: HeliusTransaction[];
   paginationToken: string | null;
@@ -36,7 +40,7 @@ export async function fetchWalletHistory(
     sortOrder,
     transactionDetails: "full",
     filters: {
-      status: "succeeded",
+      status: "any",
       tokenAccounts: "balanceChanged",
     },
   };

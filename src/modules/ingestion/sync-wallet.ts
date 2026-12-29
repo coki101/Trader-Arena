@@ -1,6 +1,6 @@
 import { parseWalletTx } from "@blixtrade/solana-wallet-tracker";
 import { getAdminSupabase } from "@/lib/supabase/admin";
-import { fetchWalletHistory, type HeliusTransaction } from "@/providers/helius";
+import { fetchWalletHistory, isSuccessfulHeliusTransaction, type HeliusTransaction } from "@/providers/helius";
 import { getHistoricalSolUsd } from "@/providers/birdeye";
 import { calculateFifo, type AccountingTrade } from "@/modules/accounting/fifo";
 import { scoreTrader } from "@/modules/reputation/score";
@@ -254,6 +254,9 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
     for (const tx of page.data) {
       const signature = signatureOf(tx);
       if (!signature || !transactionIds.has(signature)) continue;
+
+      // Failed transactions are indexed for auditability but must never become swaps.
+      if (!isSuccessfulHeliusTransaction(tx)) continue;
 
       let parsed: ReturnType<typeof parseWalletTx>;
       try {

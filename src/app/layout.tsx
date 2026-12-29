@@ -23,6 +23,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
                 <a href="/">Overview</a>
                 <a href="/traders">Traders</a>
                 <a href="/wallets">Watchlist</a>
+                <a href="/profile">Profile</a>
+                <a href="/settings">Settings</a>
                 <a href="/leaderboard">Leaderboard</a>
                 <a href="/calls">Calls</a>
                 <a href="/battles">Battles</a>

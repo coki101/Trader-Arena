@@ -10,7 +10,7 @@ Trader Arena is a Solana-native trader intelligence MVP: public wallet tracking,
 - Solana Kit / Wallet Standard wallet connection.
 - Supabase Web3 Auth signed-message login; no transaction signing or custody.
 - Supabase PostgreSQL schema and RLS migration.
-- Helius historical wallet backfill using getTransactionsForAddress.
+- Helius historical wallet backfill using getTransactionsForAddress, including failed transaction records for auditability.
 - Pinned Blixtrade balance-delta parser for simple buys, sells, swaps and transfers.
 - Birdeye historical token/SOL price marks.
 - Persistent transaction and normalized activity records.
@@ -43,6 +43,8 @@ See docs/roadmap.md for the next implementation steps and docs/repository-audit.
 - Birdeye API key for historical USD pricing (needed for SOL-denominated PnL and Alpha Call resolution)
 
 ## Local setup
+
+See [docs/development-setup.md](docs/development-setup.md) for full Supabase, Helius and local setup instructions.
 
 ```bash
 cp .env.example .env.local
