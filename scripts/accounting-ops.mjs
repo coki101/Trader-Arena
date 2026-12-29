@@ -398,13 +398,13 @@ async function verifyChain() {
   checked("Read realized matches for PnL arithmetic audit", matchResult);
   const events = eventResult.data ?? [];
   const fifoMathChecks = (matchResult.data ?? []).map((match) => {
-    const quantity = decimalToRaw(match.quantity, 18);
-    const unitCost = decimalToRaw(match.entry_unit_cost_usd, 18);
-    const costBasis = decimalToRaw(match.cost_basis_usd, 18);
-    const grossProceeds = decimalToRaw(match.gross_proceeds_usd, 18);
-    const exitFee = decimalToRaw(match.exit_fee_usd, 18);
-    const netProceeds = decimalToRaw(match.net_proceeds_usd, 18);
-    const realizedPnl = decimalToRaw(match.realized_pnl_usd, 18);
+    const quantity = decimalToRaw(match.quantity, 24);
+    const unitCost = decimalToRaw(match.entry_unit_cost_usd, 24);
+    const costBasis = decimalToRaw(match.cost_basis_usd, 24);
+    const grossProceeds = decimalToRaw(match.gross_proceeds_usd, 24);
+    const exitFee = decimalToRaw(match.exit_fee_usd, 24);
+    const netProceeds = decimalToRaw(match.net_proceeds_usd, 24);
+    const realizedPnl = decimalToRaw(match.realized_pnl_usd, 24);
     const unavailable = [quantity, unitCost, costBasis, grossProceeds, exitFee, netProceeds, realizedPnl].some((value) => value === null);
     if (unavailable) {
       return {
