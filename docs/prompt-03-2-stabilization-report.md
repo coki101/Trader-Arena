@@ -85,7 +85,7 @@ The rebuild now withdraws the existing wallet score before replacing accounting 
 | Data import | NOT RUN | No legacy source or target database credentials available. |
 | Real backfill | NOT RUN | Requires live Neon and Helius credentials. |
 
-A recent workflow run failed before steps were created; subsequent run `52615168007` was queued at the time this report was prepared. Neither a queued run nor a runner-allocation failure is evidence that tests passed.
+Latest branch head at report update: `d0310a08a509c22012030b5de88dd685b96103bd`. Workflow run `52615266840` completed as failure before executing any step: the job had `runner_id = 0`, an empty runner name and `steps = []`. The job logs are not available because no runner log artifact was created. GitHub's official status page currently reports Actions operational and no incidents for December 29, 2026; this does not establish a general Actions outage or identify the repository-specific reason for runner non-allocation. Neither a queued run nor this runner-allocation failure is evidence that tests passed.
 
 ## Remaining blockers
 
