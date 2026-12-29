@@ -380,11 +380,60 @@ async function fetchHeliusTransaction(signature, apiKey) {
   return payload.result ?? null;
 }
 
+
+async function fetchSolscanTransaction(signature, apiKey) {
+  const requestUrl = new URL("https://pro-api.solscan.io/v2.0/transaction/detail");
+  requestUrl.searchParams.set("tx", signature);
+  const response = await fetch(requestUrl, {
+    headers: { accept: "application/json", token: apiKey },
+    cache: "no-store",
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!response.ok) throw new Error("Solscan transaction detail returned HTTP " + response.status);
+  const payload = await response.json();
+  if (payload.success !== true || !payload.data) {
+    throw new Error(payload.errors?.message ?? "Solscan returned no transaction detail.");
+  }
+  return payload.data;
+}
+
+function solscanTokenDelta(data, owner, mint) {
+  if (!Array.isArray(data?.token_bal_change)) return null;
+  let raw = 0n;
+  let decimals = null;
+  let found = false;
+  for (const entry of data.token_bal_change) {
+    if (entry?.token_address !== mint) continue;
+    const owners = [entry.owner, entry.pre_owner, entry.post_owner];
+    if (!owners.includes(owner)) continue;
+    const pre = String(entry.pre_balance ?? "0");
+    const post = String(entry.post_balance ?? "0");
+    const scale = Number(entry.decimals);
+    if (!/^\\d+$/.test(pre) || !/^\\d+$/.test(post) ||
+        !Number.isInteger(scale) || scale < 0 || scale > 18) return null;
+    if (decimals !== null && decimals !== scale) return null;
+    decimals = scale;
+    raw += BigInt(post) - BigInt(pre);
+    found = true;
+  }
+  return found ? { raw, decimals } : null;
+}
+
+function solscanFeeLamports(data) {
+  const fee = data?.fee;
+  if (typeof fee !== "number" || !Number.isSafeInteger(fee) || fee < 0) return null;
+  return BigInt(fee);
+}
+
 async function verifyChain() {
   const db = dbClient();
   const apiKey = process.env.HELIUS_API_KEY;
   if (!apiKey) stop("Set HELIUS_API_KEY before running the independent chain audit.");
-  const limitArg = process.argv.slice(3).find((item) => item.startsWith("--limit="));
+  const args = process.argv.slice(3);
+  const withSolscan = args.includes("--with-solscan");
+  const solscanKey = process.env.SOLSCAN_API_KEY;
+  if (withSolscan && !solscanKey) stop("Set SOLSCAN_API_KEY before using --with-solscan.");
+  const limitArg = args.find((item) => item.startsWith("--limit="));
   const limit = Math.max(1, Math.min(200, Number(limitArg?.split("=")[1] ?? 50)));
   const [walletRows, eventResult, matchResult] = await Promise.all([
     rows(db, "tracked_wallets", "id,address"),
@@ -465,11 +514,13 @@ async function verifyChain() {
       const post = tokenSideBalances(transaction.meta.postTokenBalances, owner, event.mint);
       const scale = post?.decimals ?? pre?.decimals;
       let amountMatch = false;
+      let heliusDelta = null;
       let amountReason = "Wallet token balance delta is unavailable from Helius metadata.";
       if (scale !== null && scale !== undefined && (pre?.found || post?.found)) {
         const before = pre?.raw ?? 0n;
         const after = post?.raw ?? 0n;
         const delta = after - before;
+        heliusDelta = delta;
         const parsed = decimalToRaw(event.token_amount, scale);
         const absoluteDelta = delta < 0n ? -delta : delta;
         const absoluteParsed = parsed === null ? null : (parsed < 0n ? -parsed : parsed);
@@ -488,6 +539,29 @@ async function verifyChain() {
       const storedFee = feeByKey.get(event.wallet_id + ":" + event.signature);
       const feeMatch = rawFee !== null && storedFee !== null && storedFee !== undefined &&
         /^\d+$/.test(String(storedFee)) && BigInt(rawFee) === BigInt(String(storedFee));
+
+      let solscanStatus = "not_requested";
+      let solscanTokenDeltaRaw = null;
+      let solscanFeeLamports = null;
+      if (withSolscan) {
+        try {
+          const solscanTransaction = await fetchSolscanTransaction(event.signature, solscanKey);
+          const solscanDelta = solscanTokenDelta(solscanTransaction, owner, event.mint);
+          const feeFromSolscan = solscanFeeLamports(solscanTransaction);
+          solscanTokenDeltaRaw = solscanDelta?.raw.toString() ?? null;
+          solscanFeeLamports = feeFromSolscan?.toString() ?? null;
+          const sameTokenDelta = solscanTransaction.status === 1 && solscanDelta !== null &&
+            heliusDelta !== null && solscanDelta.decimals === scale && solscanDelta.raw === heliusDelta;
+          const sameFee = feeFromSolscan !== null && rawFee !== null &&
+            /^\d+$/.test(rawFee) && feeFromSolscan === BigInt(rawFee);
+          solscanStatus = sameTokenDelta && sameFee ? "match"
+            : solscanDelta !== null && feeFromSolscan !== null ? "mismatch" : "inconclusive";
+        } catch (error) {
+          solscanStatus = "inconclusive";
+          amountReason += " Solscan API: " + (error instanceof Error ? error.message : String(error));
+        }
+      }
+
       let status = "inconclusive";
       if (amountMatch && feeMatch) status = "match";
       else if (scale !== null && scale !== undefined && (pre?.found || post?.found)) {
@@ -507,6 +581,9 @@ async function verifyChain() {
         amountMatch,
         feeMatch,
         status,
+        solscanStatus,
+        solscanTokenDeltaRaw,
+        solscanFeeLamports,
         reason: amountReason,
         signature: event.signature,
         solscanUrl: explorer(event.signature),
@@ -525,11 +602,15 @@ async function verifyChain() {
 
   const summary = {
     generatedAt: new Date().toISOString(),
-    provider: "Helius getTransaction JSON-RPC",
+    provider: "Helius getTransaction JSON-RPC" + (withSolscan ? " + Solscan Pro API" : ""),
+    solscanApiRequested: withSolscan,
     sampleSize: events.length,
     matched: results.filter((result) => result.status === "match").length,
     mismatched: results.filter((result) => result.status.includes("mismatch")).length,
     inconclusive: results.filter((result) => result.status === "inconclusive").length,
+    solscanMatches: results.filter((result) => result.solscanStatus === "match").length,
+    solscanMismatches: results.filter((result) => result.solscanStatus === "mismatch").length,
+    solscanInconclusive: results.filter((result) => result.solscanStatus === "inconclusive").length,
     fifoPnlMath: {
       checkedMatches: fifoMathChecks.length,
       matched: fifoMathChecks.filter((result) => result.status === "match").length,
@@ -538,14 +619,17 @@ async function verifyChain() {
       results: fifoMathChecks,
     },
     scope: "Raw wallet-owned token balance deltas/network fees are compared with Helius; FIFO match arithmetic checks cost basis, net proceeds and realized PnL. USD execution price still requires independent price review.",
-    solscanVerification: "Solscan links are supplied for manual explorer review; no Solscan API response is claimed.",
+    solscanVerification: withSolscan
+      ? "Solscan Pro API transaction details were requested. Match counts compare wallet-owned token balance deltas and network fees against Helius."
+      : "Solscan API was not requested. Explorer links are supplied for manual review.",
     results,
   };
   await mkdir(resolve("reports"), { recursive: true });
   await writeFile(resolve("reports/chain-reconciliation.json"), JSON.stringify(summary, null, 2) + "\n");
   console.log(JSON.stringify(summary, null, 2));
   if (summary.mismatched > 0 || summary.inconclusive > 0 || summary.sampleSize === 0 ||
-      summary.fifoPnlMath.mismatched > 0 || summary.fifoPnlMath.inconclusive > 0) {
+      summary.fifoPnlMath.mismatched > 0 || summary.fifoPnlMath.inconclusive > 0 ||
+      summary.solscanMismatches > 0 || summary.solscanInconclusive > 0) {
     process.exitCode = 1;
   }
 }
