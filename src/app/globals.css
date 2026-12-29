@@ -121,3 +121,9 @@ td.numeric, th.numeric { text-align: right; font-variant-numeric: tabular-nums; 
 select.input { appearance: auto; }
 input[type="datetime-local"].input { font-family: inherit; }
 @media (max-width: 640px) { .call-metrics { grid-template-columns: 1fr 1fr; } .form-grid { grid-template-columns: 1fr; } }
+
+.directory-controls { display: flex; align-items: center; gap: 18px; margin-bottom: 16px; }
+.directory-controls .input { max-width: 430px; }
+.directory-filter { color: var(--muted); font-size: 11px; display: inline-flex; gap: 8px; align-items: center; white-space: nowrap; }
+.directory-filter input { accent-color: var(--green); }
+@media (max-width: 640px) { .directory-controls { align-items: stretch; flex-direction: column; gap: 10px; } .directory-controls .input { max-width: none; } }

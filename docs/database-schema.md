@@ -17,6 +17,9 @@ Supabase PostgreSQL is the only persistence layer. The initial migration is:
 - transactions: raw indexed transaction envelope. Unique key (wallet_id, signature).
 - swaps: parser-normalized trade or transfer record. Unique key (wallet_id, signature). Kind is constrained to buy, sell, swap, transfer_in or transfer_out.
 - trading_positions: current aggregate position per wallet/mint, known cost basis and unknown basis quantity.
+- portfolio_snapshots: timestamped portfolio valuation/equity points, valuation completeness and unpriced-position counts. The table exists for later mark-to-market, historical equity and battle-boundary scoring; snapshot generation is not yet implemented.
+- token_metadata: cached token identity (symbol, name, decimals and logo URI) with source and update timestamp.
+- token_prices: source-attributed historical USD marks for a mint and observation time. Birdeye lookup currently runs through a request cache; durable price persistence is not yet wired.
 - position_lots: remaining FIFO acquisition lots. A null unit cost is a deliberately unknown cost basis.
 - trader_metrics: current computed metrics and score version per wallet, including unmatched transfer-out quantity.
 - reputation_snapshots: append-only scored metric snapshots.
@@ -54,7 +57,7 @@ Amounts use high-precision numeric columns rather than floating-point SQL types.
 
 RLS is enabled on every table in the initial migration.
 
-- Public read: profiles, public tracked wallets, public indexed transactions/swaps/positions/metrics/snapshots, Alpha Calls/results, battles/participants/results, follows, activity feed, comments and reactions.
+- Public read: profiles, public tracked wallets, public indexed transactions/swaps/positions/portfolio snapshots/metrics/reputation snapshots, token metadata/prices, Alpha Calls/results, battles/participants/results, follows, activity feed, comments and reactions.
 - Owner scoped: connected wallets, watchlists, notifications, own profile writes, own follows, own comments and own reactions.
 - Server-only: ingestion_jobs, provider_sync_cursors and audit_logs have no client policies.
 - The API uses the Supabase service role only on the server after validating a user's bearer token where user context is required.
