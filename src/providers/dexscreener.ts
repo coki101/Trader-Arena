@@ -8,7 +8,8 @@ export type DexScreenerPair = {
 
 export type MarketPrice = {
   mint: string;
-  priceUsd: number;
+  // Preserve the provider's decimal string; never round-trip market prices through Number.
+  priceUsd: string;
   source: "dexscreener";
   observedAt: string;
   liquidityUsd: number;
@@ -25,17 +26,18 @@ export function selectBestSolanaPrice(
     .filter((pair) => pair.chainId === "solana" && pair.baseToken?.address === mint)
     .map((pair) => ({
       pair,
-      price: Number(pair.priceUsd),
+      price: pair.priceUsd ?? null,
+      priceForValidation: Number(pair.priceUsd),
       liquidity: Number(pair.liquidity?.usd ?? 0),
     }))
     .filter((item) =>
-      Number.isFinite(item.price) && item.price > 0 &&
+      item.price !== null && Number.isFinite(item.priceForValidation) && item.priceForValidation > 0 &&
       Number.isFinite(item.liquidity) && item.liquidity > 0,
     )
     .sort((a, b) => b.liquidity - a.liquidity || Number(b.pair.volume?.h24 ?? 0) - Number(a.pair.volume?.h24 ?? 0));
 
   const best = candidates[0];
-  if (!best) return null;
+  if (!best || best.price === null) return null;
   return {
     mint,
     priceUsd: best.price,
