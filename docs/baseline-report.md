@@ -30,6 +30,8 @@
 5. The repository has no package lockfile. The transitive dependency graph is not yet reproducibly pinned.
 6. Existing CI is configured to run install, TypeScript, lint, Vitest and production build, but its latest run previously returned no runner logs. This milestone does not claim a successful full CI run.
 7. Supabase migrations and live Helius/Birdeye calls have not been executed against configured external credentials in this environment.
+8. The existing design system is custom CSS; Tailwind CSS and shadcn/ui are not installed. They were not added blindly because the existing UI already has a coherent stylesheet and adding a second styling/component system without a migration plan would create duplicate foundations.
+9. The project still has no package lockfile.
 
 ## Dependency and configuration baseline
 
@@ -39,6 +41,23 @@
 - Supabase JS 2.76.1, Zod 4.1.12, Vitest 4.1.12.
 - Server-only configuration includes Supabase service role, Helius, Birdeye and cron secrets.
 - No `DATABASE_URL` is used by the current Supabase JS-only data-access strategy; it is intentionally omitted from `.env.example`.
+
+## Changes delivered in this milestone
+
+- Helius history now requests `status: "any"`, so successful and failed transactions are both retrieved.
+- Every retrieved transaction is persisted with an explicit success flag. A transaction with failed execution or missing metadata is not passed into the swap parser.
+- Added pure tests for base58 address validation/display and Helius success/failure classification.
+- Added `/profile` and `/settings` pages and navigation links.
+- Added `docs/authentication.md` and `docs/development-setup.md`.
+- Updated README setup guidance.
+
+## Verification after implementation
+
+- GitHub HEAD: `2609d98ba040029df1569a1c80b0f47882b69a0a`.
+- Repository tree: 127 entries.
+- Required documentation and requested foundation routes are present.
+- CI workflow is configured to run install, TypeScript, ESLint, Vitest and production build. The run triggered by the implementation completed with failure but reports zero executed steps and no runner logs. This is an infrastructure/runner outcome, not a test result. No test, typecheck, lint or build pass is claimed.
+- No local dependency install, Supabase migration execution or live provider call was possible in this session.
 
 ## Preservation policy
 
