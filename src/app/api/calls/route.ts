@@ -17,7 +17,7 @@ export async function GET() {
   try {
     const { data, error } = await getAdminSupabase()
       .from("alpha_calls")
-      .select("id,mint,direction,entry_price_usd,target_price_usd,timeframe,created_at,expires_at,status,author:profiles(handle,display_name)")
+      .select("id,mint,direction,entry_price_usd,target_price_usd,timeframe,created_at,expires_at,status,author:profiles(handle,display_name),result:alpha_call_results(resolution_price_usd,return_pct,outcome,data_source,resolved_at)")
       .order("created_at", { ascending: false })
       .limit(50);
     if (error) throw new Error(error.message);
