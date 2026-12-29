@@ -64,9 +64,8 @@ export async function valueWalletPortfolio(
     if (!price) {
       unpricedPositionCount += 1;
       warnings.push(`Missing market price: ${position.mint}`);
-      // Keep the last successfully observed mark. A provider timeout or missing
-      // pool is not evidence that the previously stored price was invalid.
-      // The API marks that last mark stale using current_price_observed_at.
+      // A provider timeout or missing pool is not evidence that the previous
+      // stored price was invalid. Preserve it and let the API mark it stale.
       continue;
     }
 
@@ -112,8 +111,8 @@ export async function valueWalletPortfolio(
   const snapshotTotalValue = open.length === 0 || prices.size === 0 ? null : totalValueUsd;
   const snapshotUnrealizedPnl = open.length === 0 || prices.size === 0 ? null : unrealizedPnlUsd;
 
-  // Persist all marks, token metadata, market observations and the snapshot
-  // atomically. Batch writes avoid three network round-trips per open position.
+  // Persist current marks, metadata, observations and the snapshot atomically.
+  // Three batched writes replace the previous per-position network round-trips.
   await withTransaction(async (client) => {
     if (positionUpdates.length > 0) {
       await client.query(
@@ -132,14 +131,14 @@ export async function valueWalletPortfolio(
       );
 
       await client.query(
-        `insert into public.token_metadata(mint, symbol, name, source, updated_at)
+        `insert into public.token_metadata as existing(mint, symbol, name, source, updated_at)
          select x.mint, x.symbol, x.name, x.source, x.updated_at
          from jsonb_to_recordset($1::jsonb) as x(
            mint text, symbol text, name text, source text, updated_at timestamptz
          )
          on conflict (mint) do update set
-           symbol = coalesce(excluded.symbol, public.token_metadata.symbol),
-           name = coalesce(excluded.name, public.token_metadata.name),
+           symbol = coalesce(excluded.symbol, existing.symbol),
+           name = coalesce(excluded.name, existing.name),
            source = excluded.source,
            updated_at = excluded.updated_at`,
         [JSON.stringify(metadataUpdates)],
@@ -158,17 +157,26 @@ export async function valueWalletPortfolio(
     }
 
     await client.query(
-      `insert into public.portfolio_snapshots(
+      `insert into public.portfolio_snapshots as existing(
          wallet_id, captured_at, snapshot_day, total_value_usd, realized_pnl_usd,
          unrealized_pnl_usd, known_cost_basis_usd, unknown_basis_quantity,
          unpriced_position_count, valuation_status, source_version, metadata
        )
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
        on conflict (wallet_id, snapshot_day) do update set
-         captured_at = excluded.captured_at,
-         total_value_usd = excluded.total_value_usd,
+         captured_at = case
+           when excluded.total_value_usd is not null
+             and (excluded.valuation_status = 'complete' or existing.valuation_status <> 'complete')
+           then excluded.captured_at else existing.captured_at end,
+         total_value_usd = case
+           when excluded.total_value_usd is not null
+             and (excluded.valuation_status = 'complete' or existing.valuation_status <> 'complete')
+           then excluded.total_value_usd else existing.total_value_usd end,
+         unrealized_pnl_usd = case
+           when excluded.unrealized_pnl_usd is not null
+             and (excluded.valuation_status = 'complete' or existing.valuation_status <> 'complete')
+           then excluded.unrealized_pnl_usd else existing.unrealized_pnl_usd end,
          realized_pnl_usd = excluded.realized_pnl_usd,
-         unrealized_pnl_usd = excluded.unrealized_pnl_usd,
          known_cost_basis_usd = excluded.known_cost_basis_usd,
          unknown_basis_quantity = excluded.unknown_basis_quantity,
          unpriced_position_count = excluded.unpriced_position_count,
@@ -183,6 +191,7 @@ export async function valueWalletPortfolio(
         knownCostBasisUsd, unknownBasisQuantity, unpricedPositionCount,
         valuationStatus, "portfolio-valuation-v3-batched",
         JSON.stringify({
+          requestedAt: observedAt,
           priceProvider: "dexscreener",
           pricedPositions: prices.size,
           totalOpenPositions: open.length,
