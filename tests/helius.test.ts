@@ -10,7 +10,7 @@ describe("Helius transaction status", () => {
     expect(isSuccessfulHeliusTransaction({ meta: { err: { InstructionError: [0, "Custom"] } } })).toBe(false);
   });
 
-  it("treats missing metadata as success only when no error is present", () => {
-    expect(isSuccessfulHeliusTransaction({})).toBe(true);
+  it("does not assume success when transaction metadata is missing", () => {
+    expect(isSuccessfulHeliusTransaction({})).toBe(false);
   });
 });

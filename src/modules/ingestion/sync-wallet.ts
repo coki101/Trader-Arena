@@ -234,7 +234,7 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
       signature,
       slot: numeric(tx.slot),
       block_time: blockTime ? new Date(blockTime * 1000).toISOString() : null,
-      succeeded: tx.meta?.err == null,
+      succeeded: isSuccessfulHeliusTransaction(tx),
       fee_lamports: numeric(tx.meta?.fee),
       indexed_at: new Date().toISOString(),
     }];

@@ -20,7 +20,7 @@ export type HeliusTransaction = {
 };
 
 export function isSuccessfulHeliusTransaction(tx: HeliusTransaction): boolean {
-  return tx.meta?.err == null;
+  return tx.meta !== undefined && tx.meta.err == null;
 }
 
 export type HeliusHistoryPage = {
