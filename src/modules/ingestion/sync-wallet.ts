@@ -93,9 +93,20 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     .eq("kind", "swap");
   if (swapCountError) throw new Error(`Could not count unsupported swap events: ${swapCountError.message}`);
 
-  // Token-to-token/multi-leg swaps are visible but their two-sided inventory movement
-  // is not yet decomposed. Do not rank a wallet while such accounting gaps exist.
-  const replayCoverageComplete = historyComplete && replayComplete && (unsupportedSwapCount ?? 0) === 0;
+  const { count: unparsedTransactionCount, error: unparsedCountError } = await db
+    .from("transactions")
+    .select("id", { count: "exact", head: true })
+    .eq("wallet_id", walletId)
+    .eq("succeeded", true)
+    .neq("normalization_status", "normalized");
+  if (unparsedCountError) {
+    throw new Error(`Could not count unnormalized successful transactions: ${unparsedCountError.message}`);
+  }
+
+  // Any successful transaction that the pinned parser did not normalize is a coverage gap.
+  // Never publish a reputation score while unreviewed parser gaps remain.
+  const replayCoverageComplete = historyComplete && replayComplete &&
+    (unsupportedSwapCount ?? 0) === 0 && (unparsedTransactionCount ?? 0) === 0;
   const trades: AccountingTrade[] = rows.map((row) => ({
     signature: row.signature,
     legIndex: row.leg_index ?? 0,
@@ -164,9 +175,11 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
 
   const scoreReason = (unsupportedSwapCount ?? 0) > 0
     ? `Accounting excludes ${unsupportedSwapCount} token-to-token or multi-leg swap events; wallet is not rankable yet.`
-    : !accountingHistoryComplete
-      ? "Accounting reconciliation is incomplete: unmatched activity, unknown basis or unpriced inventory remains."
-      : scored.reason;
+    : (unparsedTransactionCount ?? 0) > 0
+      ? `${unparsedTransactionCount} successful transactions are pending, unparsed or invalid; wallet is not rankable yet.`
+      : !accountingHistoryComplete
+        ? "Accounting reconciliation is incomplete: unmatched activity, unknown basis or unpriced inventory remains."
+        : scored.reason;
 
   const metrics = {
     wallet_id: walletId,
@@ -186,6 +199,7 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     unknown_basis_sold_quantity: fifo.unknownBasisSoldQuantity,
     unmatched_transfer_out_quantity: fifo.unmatchedTransferOutQuantity,
     unsupported_swaps_count: unsupportedSwapCount ?? 0,
+    unparsed_transactions_count: unparsedTransactionCount ?? 0,
     history_complete: accountingHistoryComplete,
     reputation_score: scored.score,
     confidence_score: scored.confidence,
@@ -216,6 +230,7 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     accounting_version: "fifo-v2-decimal",
     event_count: trades.length,
     unsupported_swap_count: unsupportedSwapCount ?? 0,
+    unparsed_transaction_count: unparsedTransactionCount ?? 0,
     unmatched_sale_quantity: fifo.unmatchedSaleQuantity,
     unknown_basis_sold_quantity: fifo.unknownBasisSoldQuantity,
     unmatched_transfer_out_quantity: fifo.unmatchedTransferOutQuantity,
@@ -238,6 +253,7 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
       eligible: scored.eligible,
       reason: scoreReason,
       unsupportedSwapCount: unsupportedSwapCount ?? 0,
+      unparsedTransactionCount: unparsedTransactionCount ?? 0,
     },
   });
   if (snapshotError) throw new Error(snapshotError.message);
@@ -249,6 +265,7 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     accountingHistoryComplete,
     replayCapped: !replayComplete,
     unsupportedSwapCount: unsupportedSwapCount ?? 0,
+    unparsedTransactionCount: unparsedTransactionCount ?? 0,
     valuation,
     reconciliationStatus,
   };
@@ -302,32 +319,72 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
     const transactionIds = new Map((savedTransactions ?? []).map((row) => [row.signature, row.id]));
 
     const parsedRows = [];
+    const normalizationOutcomes = new Map<string, {
+      status: "normalized" | "failed" | "unparsed" | "parser_error" | "unsupported_type" | "invalid_data";
+      reason: string | null;
+    }>();
+
+    for (const row of transactionRows) {
+      normalizationOutcomes.set(row.signature, row.succeeded
+        ? { status: "unparsed", reason: "Parser did not produce normalized activity." }
+        : { status: "failed", reason: "On-chain transaction failed." });
+    }
+
     for (const tx of page.data) {
       const signature = signatureOf(tx);
       if (!signature || !transactionIds.has(signature)) continue;
 
-      // Failed transactions are indexed for auditability but must never become swaps.
+      // Failed transactions are retained for audit but are not part of successful coverage.
       if (!isSuccessfulHeliusTransaction(tx)) continue;
 
       let parsed: ReturnType<typeof parseWalletTx>;
       try {
         parsed = parseWalletTx(tx, tracked.address);
-      } catch {
+      } catch (error) {
+        normalizationOutcomes.set(signature, {
+          status: "parser_error",
+          reason: (error instanceof Error ? error.message : "Unknown parser error").slice(0, 500),
+        });
         continue;
       }
-      if (!parsed) continue;
+      if (!parsed) {
+        normalizationOutcomes.set(signature, {
+          status: "unparsed",
+          reason: "Pinned Blixtrade parser returned no normalized activity.",
+        });
+        continue;
+      }
 
       const blockTime = Math.floor(
         (numeric(parsed.time) ?? (numeric(tx.blockTime) ? numeric(tx.blockTime)! * 1000 : 0)) / 1000,
       );
-      if (!blockTime) continue;
+      if (!blockTime) {
+        normalizationOutcomes.set(signature, {
+          status: "invalid_data",
+          reason: "Parser output or Helius record did not include a valid block time.",
+        });
+        continue;
+      }
 
       const kind = String(parsed.type).toLowerCase();
-      if (!["buy", "sell", "swap", "transfer_in", "transfer_out"].includes(kind)) continue;
+      if (!["buy", "sell", "swap", "transfer_in", "transfer_out"].includes(kind)) {
+        normalizationOutcomes.set(signature, {
+          status: "unsupported_type",
+          reason: `Parser returned unsupported activity type: ${kind.slice(0, 100)}.`,
+        });
+        continue;
+      }
+
       const amount = decimalString(parsed.tokenAmount);
       const quoteAmount = decimalString(parsed.quoteAmount);
       const mint = typeof parsed.mint === "string" ? parsed.mint : "";
-      if (!amount || decimalCompare(amount, "0") <= 0 || !isSolanaAddress(mint)) continue;
+      if (!amount || decimalCompare(amount, "0") <= 0 || !isSolanaAddress(mint)) {
+        normalizationOutcomes.set(signature, {
+          status: "invalid_data",
+          reason: "Parser returned an invalid token amount or mint address.",
+        });
+        continue;
+      }
 
       const quoteAsset = typeof parsed.quote === "string" ? parsed.quote.toUpperCase() : "";
       const valueUsd = quoteAsset && quoteAmount !== null
@@ -355,6 +412,7 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
         pnl_eligible: kind === "buy" || kind === "sell",
         classification_source: "blixtrade/solana-wallet-tracker",
       });
+      normalizationOutcomes.set(signature, { status: "normalized", reason: null });
     }
 
     if (parsedRows.length) {
@@ -364,6 +422,26 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
       if (swapsError) throw new Error(`Could not persist normalized wallet activity: ${swapsError.message}`);
       tradeCount = parsedRows.filter((row) => row.kind === "buy" || row.kind === "sell").length;
     }
+
+    const checkedAt = new Date().toISOString();
+    const normalizationRows = transactionRows.map((row) => {
+      const outcome = normalizationOutcomes.get(row.signature) ?? {
+        status: row.succeeded ? "unparsed" : "failed",
+        reason: "No parser outcome was recorded for this transaction.",
+      };
+      return {
+        wallet_id: walletId,
+        signature: row.signature,
+        normalization_status: outcome.status,
+        normalization_reason: outcome.reason,
+        normalization_checked_at: checkedAt,
+        parser_version: "blixtrade/6b3b2955623b9b09f3c99890d4cf87941c7c6d94",
+      };
+    });
+    const { error: normalizationError } = await db
+      .from("transactions")
+      .upsert(normalizationRows, { onConflict: "wallet_id,signature" });
+    if (normalizationError) throw new Error(`Could not persist transaction normalization outcomes: ${normalizationError.message}`);
   }
 
   const { count: totalTransactions, error: countError } = await db
