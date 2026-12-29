@@ -57,13 +57,18 @@ export async function POST(
       .from("tracked_wallets").select("id").eq("address", parsed.data.address).single();
     if (walletError || !wallet) throw new Error(walletError?.message ?? "Could not resolve wallet.");
 
-    const { data: participant, error: joinError } = await db.from("battle_participants").upsert({
+    const { error: joinError } = await db.from("battle_participants").upsert({
       battle_id: battleId,
       wallet_id: wallet.id,
-    }, { onConflict: "battle_id,wallet_id", ignoreDuplicates: true })
-      .select("id,battle_id,wallet_id,joined_at")
-      .maybeSingle();
+    }, { onConflict: "battle_id,wallet_id", ignoreDuplicates: true });
     if (joinError) throw new Error(joinError.message);
+    const { data: participant, error: participantError } = await db
+      .from("battle_participants")
+      .select("id,battle_id,wallet_id,joined_at")
+      .eq("battle_id", battleId)
+      .eq("wallet_id", wallet.id)
+      .single();
+    if (participantError) throw new Error(participantError.message);
     return NextResponse.json({ participant, joined: true }, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not join battle.";
