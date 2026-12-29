@@ -16,12 +16,18 @@
 
 ## Phase 1 — Reliable wallet indexing
 
-- Add atomic job claiming with Postgres row locks and stale-processing recovery.
-- Add true incremental newest-first sync after initial backfill.
-- Persist provider pagination cursors separately and verify all backfill pages.
-- Make indexed transaction counts idempotent under retry.
+Implemented in the current slice:
+- Atomic job claiming with Postgres row locks and one active job per wallet.
+- Stale-processing lease recovery for backfill and refresh jobs.
+- Initial historical backfill plus newest-first incremental refresh to the stored signature marker.
+- Separate backfill and refresh pagination cursors.
+- Idempotent transaction/swap persistence and persisted-row transaction counts.
+
+Still required:
+- Validate all backfill and refresh paths against live Helius wallet histories.
 - Add parser fixtures from Pump.fun, PumpSwap, Raydium and Jupiter transactions.
-- Add data quality reports and manual retry controls.
+- Add data-quality reports, rate-limit budgets and manual retry controls.
+- Add worker throughput monitoring and fair scheduling beyond the current first-five due-wallet scan.
 
 ## Phase 2 — Accounting correctness
 

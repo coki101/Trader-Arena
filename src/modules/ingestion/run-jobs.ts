@@ -46,7 +46,7 @@ export async function runWalletSyncJobs(limit = 1) {
       started_at: null,
       last_error: "Recovered abandoned processing lease.",
     })
-    .eq("job_type", "wallet_sync")
+    .in("job_type", ["wallet_sync", "wallet_refresh"])
     .eq("status", "processing")
     .lt("started_at", staleBefore);
   if (recoveryError) throw new Error(recoveryError.message);
