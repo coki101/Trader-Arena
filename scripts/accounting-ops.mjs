@@ -26,11 +26,11 @@ function checked(label, result) {
   return result;
 }
 
-async function rows(db, table, columns, { order = "id", max = 100000, filter } = {}) {
+async function rows(db, table, columns, { order = "id", ascending = true, max = 100000, filter } = {}) {
   const values = [];
   for (let offset = 0; offset < max; offset += PAGE) {
     const size = Math.min(PAGE, max - offset);
-    let query = db.from(table).select(columns).order(order, { ascending: true }).range(offset, offset + size - 1);
+    let query = db.from(table).select(columns).order(order, { ascending }).range(offset, offset + size - 1);
     if (filter) query = filter(query);
     const page = checked("Read " + table, await query).data ?? [];
     values.push(...page);
@@ -121,7 +121,7 @@ async function audit() {
       .order("closed_at", { ascending: false }).limit(500),
     rows(db, "accounting_reconciliation",
       "wallet_id,accounting_version,event_count,unsupported_swap_count,unmatched_sale_quantity,unknown_basis_sold_quantity,unmatched_transfer_out_quantity,status,warnings,created_at",
-      { order: "created_at", max: 10000 }),
+      { order: "created_at", ascending: false, max: 10000 }),
   ]);
 
   for (const [label, result] of [
@@ -225,6 +225,7 @@ async function audit() {
 
 async function backfill() {
   const db = dbClient();
+  const runStartedAt = new Date().toISOString();
   const args = process.argv.slice(3);
   const full = args.includes("--full");
   const dryRun = args.includes("--dry-run");
@@ -294,7 +295,7 @@ async function backfill() {
   const pending = await count(db, "ingestion_jobs", (q) =>
     q.in("job_type", ["wallet_sync", "wallet_refresh"]).in("status", ["queued", "processing"]));
   const failed = await count(db, "ingestion_jobs", (q) =>
-    q.in("job_type", ["wallet_sync", "wallet_refresh"]).eq("status", "failed"));
+    q.in("job_type", ["wallet_sync", "wallet_refresh"]).eq("status", "failed").gte("created_at", runStartedAt));
   console.log(JSON.stringify({ rounds, processedJobs: processed, pendingJobs: pending, failedJobs: failed,
     reachedMaxRounds: rounds >= maxRounds }, null, 2));
   if (pending || failed || rounds >= maxRounds) {
