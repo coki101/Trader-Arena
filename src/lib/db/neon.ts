@@ -1,11 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
-import { Pool } from "@neondatabase/serverless";
+import { Pool, type PoolClient, type QueryResultRow } from "@neondatabase/serverless";
 import { env } from "@/env";
 
-type NeonClient = Awaited<ReturnType<Pool["connect"]>>;
-
-interface DbRow { [column: string]: any; }
+type DbRow = QueryResultRow;
 
 declare global {
   // eslint-disable-next-line no-var
@@ -44,7 +42,7 @@ export async function queryOne<T extends DbRow = DbRow>(
 }
 
 export async function withTransaction<T>(
-  operation: (client: NeonClient) => Promise<T>,
+  operation: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
   const client = await getDbPool().connect();
   try {
