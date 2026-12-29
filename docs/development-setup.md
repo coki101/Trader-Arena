@@ -27,6 +27,8 @@ HELIUS_API_KEY=
 BIRDEYE_API_KEY=
 CRON_SECRET=
 NEXT_PUBLIC_APP_URL=http://localhost:3000
+SUPABASE_DB_URL=
+TRADER_ARENA_BASE_URL=http://localhost:3000
 ```
 
 The current implementation uses Supabase JS as its only database access path. A direct `DATABASE_URL` is not required and is not read by the application.
