@@ -6,7 +6,7 @@ This runbook applies and verifies migrations 007/008, backfills tracked wallets,
 
 Copy .env.example to .env.local and set NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, HELIUS_API_KEY, BIRDEYE_API_KEY, CRON_SECRET, SUPABASE_DB_URL, and TRADER_ARENA_BASE_URL. Keep the service-role key and Postgres URL server-side; never commit .env.local.
 
-SUPABASE_DB_URL is the Supabase Postgres connection string. TRADER_ARENA_BASE_URL must point to a running/deployed version with the /api/jobs/sync worker and CRON_SECRET active.
+SUPABASE_DB_URL is the Supabase Postgres direct connection string from the project database settings; do not use a transaction pooler URL for schema migrations. TRADER_ARENA_BASE_URL must point to a running/deployed version with the /api/jobs/sync worker and CRON_SECRET active.
 
 ## Apply and verify migrations
 
