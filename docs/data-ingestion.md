@@ -8,7 +8,7 @@
 4. The scheduled GET /api/jobs/sync route authenticates with CRON_SECRET and atomically claims work using the database RPC.
 5. fetchWalletHistory calls Helius getTransactionsForAddress with full transaction details, ascending order, a bounded page size, successful status and token-account balance-change filters. Further pages use Helius paginationToken.
 6. Raw history is persisted by (wallet_id, signature). Normalized parser results are persisted by the same key.
-7. FIFO positions, metrics and reputation snapshots are rebuilt from persisted, ordered buys, sells and external transfers. Accounting reads are paged in 1,000-row slices with a 50,000-event replay ceiling; reaching the ceiling suppresses the reputation score and marks accounting history incomplete.
+7. FIFO positions, metrics and reputation snapshots are rebuilt from persisted, ordered buys, sells and external transfers. Accounting reads are paged in 1,000-row slices with a 50,000-event replay ceiling; reaching the ceiling suppresses the reputation score and marks accounting history incomplete. Current open positions are then valued through the free DEX Screener token endpoint where a liquid Solana base-token pool is available. A daily portfolio snapshot and reconciliation record are persisted.
 8. The next cursor is stored only after page persistence; the job returns to the queue when Helius supplies a pagination token.
 
 ## Queue guarantees
@@ -72,5 +72,5 @@ Each tracked wallet stores:
 - The Blixtrade parser is a first-pass balance-delta parser and can simplify multi-token or multi-hop swaps to a dominant token pair.
 - The first backfill includes transactions returned by Helius' balance-change filter; it is not a claim that every historical wallet action is represented.
 - The initial API processes one page per cron invocation. Large wallets need repeated cron executions.
-- A missing Birdeye key means SOL-based cost/proceeds and non-zero SOL network fees cannot be fully valued in USD. Reputation remains unavailable until coverage passes the configured gate.
+- A missing Birdeye key means SOL-based cost/proceeds and non-zero SOL network fees cannot be fully valued in USD. Reputation remains unavailable until coverage passes the configured gate.\n- Current portfolio valuation uses DEX Screener spot pool marks; it is not an executable liquidation quote and positions without a qualifying pool remain unpriced.
 - Webhook ingestion, streaming subscriptions and incremental newest-first live monitoring are not part of this first pass.

@@ -15,17 +15,39 @@ type WalletPayload = {
   };
   metrics: {
     realized_pnl_usd: number | string;
+    realized_cost_basis_usd: number | string;
     closed_trades: number;
+    wins: number;
     win_rate: number | string | null;
     max_drawdown_pct: number | string | null;
     coverage_ratio: number | string;
-    reputation_score: number | null;
-    confidence_score: number | string | null;
-    score_reason: string | null;
     history_complete: boolean;
+    unsupported_swaps_count: number;
   } | null;
-  positions: Array<{ mint: string; quantity: number | string; known_cost_basis_usd: number | string; unknown_basis_quantity: number | string }>;
+  positions: Array<{
+    mint: string;
+    quantity: number | string;
+    known_cost_basis_usd: number | string;
+    unknown_basis_quantity: number | string;
+    current_price_usd: number | string | null;
+    current_price_source: string | null;
+    current_price_observed_at: string | null;
+    unrealized_pnl_usd: number | string | null;
+  }>;
   activity: Array<{ signature: string; kind: string; mint: string; token_amount: number | string; quote_asset: string | null; quote_amount: number | string | null; quote_value_usd: number | string | null; block_time: string }>;
+  portfolio: {
+    captured_at: string;
+    total_value_usd: number | string | null;
+    realized_pnl_usd: number | string | null;
+    unrealized_pnl_usd: number | string | null;
+    known_cost_basis_usd: number | string;
+    unknown_basis_quantity: number | string;
+    unpriced_position_count: number;
+    valuation_status: string;
+  } | null;
+  performanceHistory: Array<{ captured_at: string; realized_pnl_usd: number | string | null; total_value_usd: number | string | null }>;
+  tokenMetadata: Array<{ mint: string; symbol: string | null; name: string | null; logo_uri: string | null }>;
+  reconciliation: { status: string; warnings: string[]; created_at: string; accounting_version: string; event_count: number } | null;
 };
 
 export default function TraderProfilePage() {
@@ -57,9 +79,21 @@ export default function TraderProfilePage() {
 
   const metrics = data.metrics;
   const usd = (value: number | string | null | undefined) => {
+    if (value === null || value === undefined) return "—";
     const number = Number(value);
-    return Number.isFinite(number) ? number.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }) : "—";
+    return Number.isFinite(number) ? number.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }) : "—";
   };
+  const number = (value: number | string | null | undefined) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed.toLocaleString("en-US", { maximumFractionDigits: 6 }) : "—";
+  };
+  const metadataByMint = new Map(data.tokenMetadata.map((item) => [item.mint, item]));
+  const history = data.performanceHistory;
+  const values = history.map((point) => Number(point.realized_pnl_usd)).filter(Number.isFinite);
+  const min = values.length ? Math.min(...values) : 0;
+  const max = values.length ? Math.max(...values) : 0;
+  const span = Math.max(1, max - min);
+  const points = values.map((value, index) => `${history.length <= 1 ? 0 : (index / (history.length - 1)) * 600},${120 - ((value - min) / span) * 110}`).join(" ");
 
   return (
     <>
@@ -67,32 +101,46 @@ export default function TraderProfilePage() {
       <h1>{data.wallet.display_label || "On-chain trader"}</h1>
       <div className="wallet-cell muted">{data.wallet.address}</div>
       <div className="profile-grid">
-        <article className="stat-card"><div className="stat-label">Reputation score</div><div className="stat-value">{metrics?.reputation_score ?? "—"}</div><div className="stat-foot">{metrics?.score_reason || "Requires a qualified sample and complete data."}</div></article>
-        <article className="stat-card"><div className="stat-label">Realized PnL</div><div className="stat-value">{usd(metrics?.realized_pnl_usd)}</div><div className="stat-foot">{metrics?.closed_trades ?? 0} priced matched exits</div></article>
-        <article className="stat-card"><div className="stat-label">Win rate</div><div className="stat-value">{metrics?.win_rate == null ? "—" : (Number(metrics.win_rate) * 100).toFixed(1) + "%"}</div><div className="stat-foot">Only known-basis matched exits</div></article>
+        <article className="stat-card"><div className="stat-label">Portfolio value {data.portfolio?.valuation_status === "partial" ? "(partial)" : ""}</div><div className="stat-value">{usd(data.portfolio?.total_value_usd)}</div><div className="stat-foot">{data.portfolio?.unpriced_position_count ?? 0} unpriced positions · DEX Screener</div></article>
+        <article className="stat-card"><div className="stat-label">Realized PnL</div><div className="stat-value">{usd(metrics?.realized_pnl_usd)}</div><div className="stat-foot">{metrics?.closed_trades ?? 0} fully matched, priced exits</div></article>
+        <article className="stat-card"><div className="stat-label">Unrealized PnL</div><div className="stat-value">{usd(data.portfolio?.unrealized_pnl_usd)}</div><div className="stat-foot">Known-basis inventory only; estimated marks</div></article>
+        <article className="stat-card"><div className="stat-label">Realized ROI</div><div className="stat-value">{metrics?.realized_cost_basis_usd && Number(metrics.realized_cost_basis_usd) > 0 ? (Number(metrics.realized_pnl_usd) / Number(metrics.realized_cost_basis_usd) * 100).toFixed(2) + "%" : "—"}</div><div className="stat-foot">Realized PnL / known cost basis sold</div></article>
+        <article className="stat-card"><div className="stat-label">Win rate</div><div className="stat-value">{metrics?.win_rate == null ? "—" : (Number(metrics.win_rate) * 100).toFixed(1) + "%"}</div><div className="stat-foot">{metrics?.wins ?? 0} wins / {metrics?.closed_trades ?? 0} priced exits</div></article>
+        <article className="stat-card"><div className="stat-label">Open positions</div><div className="stat-value">{data.positions.length}</div><div className="stat-foot">Unpriced positions remain visible</div></article>
       </div>
 
       <section className="panel">
-        <div className="panel-head"><div><h2>Data quality</h2><div className="panel-subtitle">Coverage is a prerequisite for public reputation.</div></div><span className="verified-label">{data.wallet.history_complete && metrics?.history_complete ? "INDEX + ACCOUNTING COMPLETE" : "INDEX / ACCOUNTING INCOMPLETE"}</span></div>
+        <div className="panel-head"><div><h2>Accounting quality</h2><div className="panel-subtitle">A metric is only as reliable as its indexed history and cost basis.</div></div><span className="verified-label">{data.reconciliation?.status?.toUpperCase() ?? "NOT RECONCILED"}</span></div>
         <div className="detail-row"><span className="muted">Index status</span><strong>{data.wallet.sync_status}</strong></div>
         <div className="detail-row"><span className="muted">Indexed transactions</span><strong>{data.wallet.indexed_transactions}</strong></div>
+        <div className="detail-row"><span className="muted">History complete</span><strong>{data.wallet.history_complete && metrics?.history_complete ? "Yes" : "No / capped"}</strong></div>
         <div className="detail-row"><span className="muted">Accounting coverage</span><strong>{metrics?.coverage_ratio == null ? "—" : (Number(metrics.coverage_ratio) * 100).toFixed(1) + "%"}</strong></div>
-        <div className="detail-row"><span className="muted">Accounting replay</span><strong>{metrics?.history_complete ? "Complete" : "Incomplete / capped"}</strong></div>
-        <div className="detail-row"><span className="muted">Max realized drawdown</span><strong>{metrics?.max_drawdown_pct == null ? "—" : (Number(metrics.max_drawdown_pct) * 100).toFixed(1) + "%"}</strong></div>
+        <div className="detail-row"><span className="muted">Maximum realized-PnL drawdown</span><strong>{metrics?.max_drawdown_pct == null ? "—" : (Number(metrics.max_drawdown_pct) * 100).toFixed(1) + "%"}</strong></div>
+        <div className="detail-row"><span className="muted">Last synchronization</span><strong>{data.wallet.last_synced_at ? new Date(data.wallet.last_synced_at).toLocaleString() : "—"}</strong></div>
         {data.wallet.last_error ? <div className="inline-message">{data.wallet.last_error}</div> : null}
+        {data.reconciliation?.warnings?.length ? <ul>{data.reconciliation.warnings.slice(0, 8).map((warning, index) => <li key={index}>{warning}</li>)}</ul> : null}
       </section>
 
-      <section className="section-title"><h2>Open positions</h2><span>Unrealized mark-to-market not yet enabled</span></section>
+      <section className="section-title"><h2>Realized PnL history</h2><span>Daily snapshots · cumulative realized PnL</span></section>
       <section className="panel">
-        {!data.positions.length ? <div className="empty">No open positions were computed from the indexed trade history.</div> : <div className="table-wrap"><table><thead><tr><th>Token mint</th><th className="numeric">Quantity</th><th className="numeric">Known cost basis</th><th className="numeric">Unknown basis qty</th></tr></thead><tbody>
-          {data.positions.map((position) => <tr key={position.mint}><td className="wallet-cell">{position.mint}</td><td className="numeric">{Number(position.quantity).toLocaleString("en-US", { maximumFractionDigits: 4 })}</td><td className="numeric">{usd(position.known_cost_basis_usd)}</td><td className="numeric">{Number(position.unknown_basis_quantity).toLocaleString("en-US", { maximumFractionDigits: 4 })}</td></tr>)}
+        {values.length < 2 ? <div className="empty">Historical chart requires at least two daily accounting snapshots.</div> : <svg viewBox="0 0 600 130" role="img" aria-label="Cumulative realized PnL history" style={{ width: "100%", height: "auto" }}><polyline points={points} fill="none" stroke="currentColor" strokeWidth="2.5" vectorEffect="non-scaling-stroke" /></svg>}
+      </section>
+
+      <section className="section-title"><h2>Open positions</h2><span>Current pool marks; not guaranteed liquidation prices</span></section>
+      <section className="panel">
+        {!data.positions.length ? <div className="empty">No open positions were computed from the indexed history.</div> : <div className="table-wrap"><table><thead><tr><th>Token</th><th className="numeric">Quantity</th><th className="numeric">Price</th><th className="numeric">Value</th><th className="numeric">Unrealized PnL</th><th>Basis</th></tr></thead><tbody>
+          {data.positions.map((position) => {
+            const token = metadataByMint.get(position.mint);
+            const knownQty = Math.max(0, Number(position.quantity) - Number(position.unknown_basis_quantity));
+            return <tr key={position.mint}><td><strong>{token?.symbol || position.mint.slice(0, 5) + "…" + position.mint.slice(-5)}</strong><div className="wallet-cell muted">{token?.name || position.mint}</div></td><td className="numeric">{number(position.quantity)}</td><td className="numeric">{usd(position.current_price_usd)}</td><td className="numeric">{position.current_price_usd == null ? "—" : usd(Number(position.current_price_usd) * Number(position.quantity))}</td><td className="numeric">{usd(position.unrealized_pnl_usd)}</td><td>{knownQty < Number(position.quantity) ? "Partial / unknown" : "Known"}</td></tr>;
+          })}
         </tbody></table></div>}
       </section>
 
-      <section className="section-title"><h2>Recent normalized activity</h2><span>Transfers are visible but excluded from PnL</span></section>
+      <section className="section-title"><h2>Recent normalized activity</h2><span>Transfers are excluded from trading PnL</span></section>
       <section className="panel">
         {!data.activity.length ? <div className="empty">No normalized activity yet.</div> : <div className="table-wrap"><table><thead><tr><th>Time</th><th>Type</th><th>Mint</th><th className="numeric">Token amount</th><th className="numeric">Quote USD</th></tr></thead><tbody>
-          {data.activity.map((trade) => <tr key={trade.signature}><td>{new Date(trade.block_time).toLocaleString()}</td><td>{trade.kind}</td><td className="wallet-cell">{trade.mint.slice(0, 5)}…{trade.mint.slice(-5)}</td><td className="numeric">{Number(trade.token_amount).toLocaleString("en-US", { maximumFractionDigits: 4 })}</td><td className="numeric">{usd(trade.quote_value_usd)}</td></tr>)}
+          {data.activity.map((trade) => <tr key={trade.signature}><td>{new Date(trade.block_time).toLocaleString()}</td><td>{trade.kind}</td><td className="wallet-cell">{trade.mint.slice(0, 5)}…{trade.mint.slice(-5)}</td><td className="numeric">{number(trade.token_amount)}</td><td className="numeric">{usd(trade.quote_value_usd)}</td></tr>)}
         </tbody></table></div>}
       </section>
     </>

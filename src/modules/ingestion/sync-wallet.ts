@@ -3,6 +3,7 @@ import { getAdminSupabase } from "@/lib/supabase/admin";
 import { fetchWalletHistory, isSuccessfulHeliusTransaction, type HeliusTransaction } from "@/providers/helius";
 import { getHistoricalSolUsd } from "@/providers/birdeye";
 import { calculateFifo, type AccountingTrade } from "@/modules/accounting/fifo";
+import { valueWalletPortfolio } from "@/modules/accounting/valuation";
 import { scoreTrader } from "@/modules/reputation/score";
 import { isSolanaAddress } from "@/modules/wallets/address";
 
@@ -30,14 +31,14 @@ function signatureOf(tx: HeliusTransaction): string | null {
 
 async function quoteValueUsd(quote: string, amount: number, blockTime: number): Promise<number | null> {
   if (!Number.isFinite(amount) || amount <= 0) return null;
-  if (quote.toUpperCase() === "USD") return amount;
+  if (["USD", "USDC", "USDT", "USDS", "PYUSD"].includes(quote.toUpperCase())) return amount;
   if (quote.toUpperCase() !== "SOL") return null;
   const solPrice = await getHistoricalSolUsd(blockTime);
   return solPrice ? amount * solPrice : null;
 }
 
-async function feeValueUsd(feeSol: number, blockTime: number): Promise<number | null> {
-  if (!Number.isFinite(feeSol) || feeSol < 0) return null;
+async function feeValueUsd(feeSol: number | null, blockTime: number): Promise<number | null> {
+  if (feeSol === null || !Number.isFinite(feeSol) || feeSol < 0) return null;
   if (feeSol === 0) return 0;
   const solPrice = await getHistoricalSolUsd(blockTime);
   return solPrice ? feeSol * solPrice : null;
@@ -175,6 +176,32 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     .upsert(metrics, { onConflict: "wallet_id" });
   if (metricsError) throw new Error(metricsError.message);
 
+  const valuation = await valueWalletPortfolio(walletId, fifo.positions, fifo.realizedPnlUsd);
+  const warnings = [
+    ...(accountingHistoryComplete ? [] : ["Indexed history or normalized accounting coverage is incomplete."]),
+    ...((unsupportedSwapCount ?? 0) > 0 ? [`Unsupported swap events: ${unsupportedSwapCount}.`] : []),
+    ...(fifo.unmatchedSaleQuantity > 0 ? [`Unmatched sale quantity: ${fifo.unmatchedSaleQuantity}.`] : []),
+    ...(fifo.unknownBasisSoldQuantity > 0 ? [`Sold quantity with unknown basis: ${fifo.unknownBasisSoldQuantity}.`] : []),
+    ...(fifo.unmatchedTransferOutQuantity > 0 ? [`Unmatched transfer-out quantity: ${fifo.unmatchedTransferOutQuantity}.`] : []),
+    ...valuation.warnings,
+  ];
+  const reconciliationStatus = !replayComplete
+    ? "capped"
+    : accountingHistoryComplete && fifo.unmatchedSaleQuantity === 0 && fifo.unmatchedTransferOutQuantity === 0
+      ? "complete" : "incomplete";
+  const { error: reconciliationError } = await db.from("accounting_reconciliation").insert({
+    wallet_id: walletId,
+    accounting_version: "fifo-v1",
+    event_count: trades.length,
+    unsupported_swap_count: unsupportedSwapCount ?? 0,
+    unmatched_sale_quantity: fifo.unmatchedSaleQuantity,
+    unknown_basis_sold_quantity: fifo.unknownBasisSoldQuantity,
+    unmatched_transfer_out_quantity: fifo.unmatchedTransferOutQuantity,
+    status: reconciliationStatus,
+    warnings,
+  });
+  if (reconciliationError) throw new Error(`Could not persist accounting reconciliation: ${reconciliationError.message}`);
+
   const { error: snapshotError } = await db.from("reputation_snapshots").insert({
     wallet_id: walletId,
     score: scored.score,
@@ -200,6 +227,8 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     accountingHistoryComplete,
     replayCapped: !replayComplete,
     unsupportedSwapCount: unsupportedSwapCount ?? 0,
+    valuation,
+    reconciliationStatus,
   };
 }
 
@@ -282,7 +311,9 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
       const valueUsd = quoteAsset && quoteAmount !== null
         ? await quoteValueUsd(quoteAsset, quoteAmount, blockTime)
         : null;
-      const feeSol = numeric(parsed.fee) ?? 0;
+      // Helius meta.fee is denominated in lamports. Missing fee metadata stays unknown.
+      const feeLamports = numeric(tx.meta?.fee);
+      const feeSol = feeLamports === null ? null : feeLamports / 1_000_000_000;
       const feeUsd = await feeValueUsd(feeSol, blockTime);
 
       parsedRows.push({
@@ -295,7 +326,7 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
         quote_asset: quoteAsset || null,
         quote_amount: quoteAmount,
         quote_value_usd: valueUsd,
-        fee_sol: feeSol,
+        fee_sol: feeSol ?? 0,
         fee_usd: feeUsd,
         block_time: new Date(blockTime * 1000).toISOString(),
         pnl_eligible: kind === "buy" || kind === "sell",

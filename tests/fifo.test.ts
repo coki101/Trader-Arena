@@ -91,6 +91,16 @@ describe("FIFO accounting", () => {
     expect(result.coverageRatio).toBe(0);
   });
 
+  it("keeps a buy with an unknown fee out of known cost basis", () => {
+    const result = calculateFifo([{
+      signature: "buy-fee-unknown", kind: "buy", mint: "MEME",
+      tokenAmount: 10, valueUsd: 100, feeUsd: null, time: 1,
+    }]);
+    expect(result.positions[0]?.quantity).toBe(10);
+    expect(result.positions[0]?.knownCostBasisUsd).toBe(0);
+    expect(result.positions[0]?.unknownBasisQuantity).toBe(10);
+  });
+
   it("sorts transactions by timestamp rather than provider order", () => {
     const result = calculateFifo([
       sell("sell", 10, 30, 2),

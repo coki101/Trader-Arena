@@ -22,20 +22,32 @@ export async function GET(
     if (walletError) throw new Error(walletError.message);
     if (!wallet) return NextResponse.json({ error: "Wallet has not been indexed." }, { status: 404 });
 
-    const [metrics, positions, swaps] = await Promise.all([
+    const [metrics, positions, swaps, snapshots, reconciliation] = await Promise.all([
       db.from("trader_metrics").select("*").eq("wallet_id", wallet.id).maybeSingle(),
-      db.from("trading_positions").select("*").eq("wallet_id", wallet.id).order("known_cost_basis_usd", { ascending: false }).limit(100),
+      db.from("trading_positions").select("mint,quantity,known_cost_basis_usd,unknown_basis_quantity,realized_pnl_usd,current_price_usd,current_price_source,current_price_observed_at,unrealized_pnl_usd").eq("wallet_id", wallet.id).order("known_cost_basis_usd", { ascending: false }).limit(100),
       db.from("swaps").select("signature,kind,mint,token_amount,quote_asset,quote_amount,quote_value_usd,fee_sol,fee_usd,block_time,pnl_eligible").eq("wallet_id", wallet.id).order("block_time", { ascending: false }).limit(100),
+      db.from("portfolio_snapshots").select("captured_at,total_value_usd,realized_pnl_usd,unrealized_pnl_usd,known_cost_basis_usd,unknown_basis_quantity,unpriced_position_count,valuation_status,source_version").eq("wallet_id", wallet.id).order("captured_at", { ascending: false }).limit(90),
+      db.from("accounting_reconciliation").select("status,warnings,created_at,accounting_version,event_count").eq("wallet_id", wallet.id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
     ]);
-    if (metrics.error || positions.error || swaps.error) {
-      throw new Error(metrics.error?.message ?? positions.error?.message ?? swaps.error?.message);
+    if (metrics.error || positions.error || swaps.error || snapshots.error || reconciliation.error) {
+      throw new Error(metrics.error?.message ?? positions.error?.message ?? swaps.error?.message ?? snapshots.error?.message ?? reconciliation.error?.message);
     }
+
+    const mints = (positions.data ?? []).map((position) => position.mint);
+    const metadata = mints.length
+      ? await db.from("token_metadata").select("mint,symbol,name,logo_uri").in("mint", mints)
+      : { data: [], error: null };
+    if (metadata.error) throw new Error(metadata.error.message);
 
     return NextResponse.json({
       wallet,
       metrics: metrics.data,
       positions: positions.data ?? [],
       activity: swaps.data ?? [],
+      portfolio: snapshots.data?.[0] ?? null,
+      performanceHistory: (snapshots.data ?? []).reverse(),
+      tokenMetadata: metadata.data ?? [],
+      reconciliation: reconciliation.data ?? null,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Wallet profile unavailable.";

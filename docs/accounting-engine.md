@@ -73,3 +73,8 @@ calculateFifo returns open lots, per-mint position aggregates, known cost basis,
 ## Important implementation gap
 
 Amounts are converted to JavaScript number for calculations. Use a decimal arithmetic library and persist full raw quote/decimal metadata before relying on precise large-value accounting or tax-grade reports. The current module is an auditable MVP implementation, not an accounting opinion or tax product.
+
+
+## Current valuation extension
+
+The valuation module uses DEX Screener's public Solana token endpoint, batches up to 30 mints per request, selects the highest-liquidity pool where the tracked mint is the base token, and rejects missing/non-positive prices or zero-liquidity pools. It stores source and observation time, updates open positions, and upserts one daily snapshot per wallet. It does not replace historical Birdeye marks used for past SOL-quoted trades.

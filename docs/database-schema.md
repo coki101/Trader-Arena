@@ -67,3 +67,10 @@ The service role bypasses RLS. Every route using it must perform explicit author
 ## Migration operation
 
 Apply migrations in filename order using the Supabase SQL editor or Supabase CLI. The migration has not been executed against a live Supabase project in this implementation session. Confirm the resulting policies and foreign-key relationships in a staging project before production.
+
+
+## Portfolio valuation additions (migration 007)
+
+- `trading_positions`: current price, provider source, observed timestamp and unrealized PnL.
+- `portfolio_snapshots.snapshot_day`: UTC daily key used for idempotent daily snapshot upserts.
+- `accounting_reconciliation`: append-only server-only accounting replay status, version, event counts and warnings.
