@@ -54,8 +54,35 @@ export async function POST(
     }, { onConflict: "address", ignoreDuplicates: true });
     if (walletUpsertError) throw new Error(walletUpsertError.message);
     const { data: wallet, error: walletError } = await db
-      .from("tracked_wallets").select("id").eq("address", parsed.data.address).single();
+      .from("tracked_wallets").select("id,sync_status").eq("address", parsed.data.address).single();
     if (walletError || !wallet) throw new Error(walletError?.message ?? "Could not resolve wallet.");
+
+    const { error: watchlistError } = await db.from("watchlists").upsert({
+      user_id: user.id,
+      wallet_id: wallet.id,
+    }, { onConflict: "user_id,wallet_id", ignoreDuplicates: true });
+    if (watchlistError) throw new Error(watchlistError.message);
+
+    if (wallet.sync_status !== "synced") {
+      const { data: activeJobs, error: activeError } = await db
+        .from("ingestion_jobs")
+        .select("id")
+        .eq("wallet_id", wallet.id)
+        .eq("job_type", "wallet_sync")
+        .in("status", ["queued", "processing"])
+        .limit(1);
+      if (activeError) throw new Error(activeError.message);
+      if (!activeJobs?.length) {
+        const { error: queueError } = await db.from("ingestion_jobs").insert({
+          wallet_id: wallet.id,
+          job_type: "wallet_sync",
+          status: "queued",
+          attempts: 0,
+          progress: {},
+        });
+        if (queueError) throw new Error(queueError.message);
+      }
+    }
 
     const { error: joinError } = await db.from("battle_participants").upsert({
       battle_id: battleId,
