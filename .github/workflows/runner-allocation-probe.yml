@@ -1,0 +1,17 @@
+name: Temporary Runner Allocation Probe
+
+on:
+  push:
+    branches:
+      - feat/accounting-ops-verification
+
+permissions:
+  contents: read
+
+jobs:
+  runner_probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm hosted runner allocation
+        run: echo "runner-assigned"
