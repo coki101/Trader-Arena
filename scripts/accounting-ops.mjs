@@ -127,7 +127,7 @@ async function audit() {
     db.from("realized_trade_matches").select("wallet_id,mint,buy_signature,sell_signature,quantity,cost_basis_usd,net_proceeds_usd,realized_pnl_usd,closed_at")
       .order("closed_at", { ascending: false }).limit(500),
     rows(db, "accounting_reconciliation",
-      "wallet_id,accounting_version,event_count,unsupported_swap_count,unmatched_sale_quantity,unknown_basis_sold_quantity,unmatched_transfer_out_quantity,status,warnings,created_at",
+      "wallet_id,accounting_version,event_count,unsupported_swap_count,unparsed_transaction_count,unmatched_sale_quantity,unknown_basis_sold_quantity,unmatched_transfer_out_quantity,status,warnings,created_at",
       { order: "created_at", ascending: false, max: 10000 }),
   ]);
 
@@ -159,6 +159,7 @@ async function audit() {
       reconciliationStatus: report?.status ?? "missing",
       eventCount: report?.event_count ?? 0,
       unsupportedSwapCount: report?.unsupported_swap_count ?? 0,
+      unparsedTransactionCount: report?.unparsed_transaction_count ?? 0,
       unmatchedSaleQuantity: report?.unmatched_sale_quantity ?? "0",
       unknownBasisSoldQuantity: report?.unknown_basis_sold_quantity ?? "0",
       unmatchedTransferOutQuantity: report?.unmatched_transfer_out_quantity ?? "0",
