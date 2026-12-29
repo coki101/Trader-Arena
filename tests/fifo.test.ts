@@ -32,6 +32,18 @@ describe("FIFO accounting", () => {
     });
   });
 
+  it("does not mislabel realized-PnL drawdown as portfolio-equity drawdown", () => {
+    const result = calculateFifo([
+      buy("drawdown-buy-1", "10", "100", 1),
+      sell("drawdown-sell-1", "10", "150", 2),
+      buy("drawdown-buy-2", "10", "100", 3),
+      sell("drawdown-sell-2", "10", "50", 4),
+    ]);
+    expect(result.realizedPnlUsd).toBe("0");
+    expect(result.closedTrades).toBe(2);
+    expect(result.maxDrawdownPct).toBeNull();
+  });
+
   it("does not turn a sale without known acquisition basis into a zero-cost win", () => {
     const result = calculateFifo([buy("airdrop", 100, null, 1), sell("sale", 100, 500, 2)]);
     expect(result.realizedPnlUsd).toBe("0");
@@ -148,5 +160,23 @@ describe("FIFO accounting", () => {
     const result = calculateFifo([sell("sell", 10, 30, 2), buy("buy", 10, 10, 1)]);
     expect(result.realizedPnlUsd).toBe("20");
     expect(result.closedTrades).toBe(1);
+  });
+
+  it("rebuilds thousands of FIFO lots without changing their close order", () => {
+    const lotCount = 1200;
+    const buys = Array.from({ length: lotCount }, (_, index) =>
+      buy(`bulk-buy-${index}`, "1", "1", index + 1),
+    );
+    const sells = Array.from({ length: lotCount }, (_, index) =>
+      sell(`bulk-sell-${index}`, "1", "1", lotCount + index + 1),
+    );
+
+    const result = calculateFifo([...buys, ...sells]);
+    expect(result.realizedPnlUsd).toBe("0");
+    expect(result.positions[0]?.quantity).toBe("0");
+    expect(result.closedTrades).toBe(lotCount);
+    expect(result.realizedMatches).toHaveLength(lotCount);
+    expect(result.realizedMatches[0]?.buySignature).toBe("bulk-buy-0");
+    expect(result.realizedMatches.at(-1)?.buySignature).toBe("bulk-buy-1199");
   });
 });

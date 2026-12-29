@@ -38,10 +38,19 @@ describe("trader reputation sample and coverage gates", () => {
     expect(score.reason).toContain("coverage");
   });
 
+  it("withholds ranking when portfolio-equity drawdown is unavailable", () => {
+    const sample = { ...result(25, 0.9), maxDrawdownPct: null };
+    const score = scoreTrader(sample);
+    expect(score.eligible).toBe(false);
+    expect(score.score).toBeNull();
+    expect(score.riskScore).toBeNull();
+    expect(score.reason).toContain("Portfolio-equity drawdown is unavailable");
+  });
+
   it("scores sufficiently sampled and covered data", () => {
     const score = scoreTrader(result(25, 0.9));
     expect(score.eligible).toBe(true);
     expect(score.score).not.toBeNull();
-    expect(score.modelVersion).toBe("2026-12-29-v2");
+    expect(score.modelVersion).toBe("2026-12-29-v3");
   });
 });

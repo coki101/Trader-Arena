@@ -119,6 +119,10 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
   );
 
   const lots = new Map<string, MutableLot[]>();
+  // Each mint keeps a read cursor into its append-only FIFO lot array.
+  // Advancing the cursor is O(1); Array.shift() would reindex the remaining
+  // array every time a lot closed and could make large wallet replays quadratic.
+  const lotHeads = new Map<string, number>();
   const positions = new Map<string, MutablePosition>();
   const realizedMatches: RealizedTradeMatch[] = [];
   let realizedPnlUsd = ZERO;
@@ -127,9 +131,8 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
   let grossLossUsd = ZERO;
   let closedTrades = 0;
   let wins = 0;
-  let equity = ZERO;
-  let peak = ZERO;
-  let maxDrawdownPct = 0;
+  // Portfolio drawdown is unavailable here: this replay lacks a complete
+  // historical equity and capital-flow series.
   let unmatchedSaleQuantity = ZERO;
   let unknownBasisSoldQuantity = ZERO;
   let unmatchedTransferOutQuantity = ZERO;
@@ -173,11 +176,16 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
 
     if (trade.kind === "transfer_out") {
       let remainingTransfer = quantity;
-      while (decimalCompare(remainingTransfer, EPSILON) > 0 && tokenLots.length > 0) {
-        const lot = tokenLots[0]!;
+      let lotHead = lotHeads.get(trade.mint) ?? 0;
+      while (decimalCompare(remainingTransfer, EPSILON) > 0 && lotHead < tokenLots.length) {
+        const lot = tokenLots[lotHead]!;
+        if (decimalCompare(lot.remainingQty, EPSILON) <= 0) {
+          lotHead += 1;
+          continue;
+        }
         const consumed = decimalMin(lot.remainingQty, remainingTransfer);
         if (decimalCompare(consumed, EPSILON) <= 0) {
-          tokenLots.shift();
+          lotHead += 1;
           continue;
         }
         remainingTransfer = decimalSub(remainingTransfer, consumed);
@@ -185,8 +193,9 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
         if (lot.unitCostUsd === null) {
           position.unknownBasisQuantity = decimalMax(ZERO, decimalSub(position.unknownBasisQuantity, consumed));
         }
-        if (decimalCompare(lot.remainingQty, EPSILON) <= 0) tokenLots.shift();
+        if (decimalCompare(lot.remainingQty, EPSILON) <= 0) lotHead += 1;
       }
+      lotHeads.set(trade.mint, lotHead);
       unmatchedTransferOutQuantity = decimalAdd(
         unmatchedTransferOutQuantity,
         decimalMax(ZERO, remainingTransfer),
@@ -223,12 +232,17 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
     let salePnl = ZERO;
     let saleHasUnknownBasis = false;
     let matchIndex = 0;
+    let lotHead = lotHeads.get(trade.mint) ?? 0;
 
-    while (decimalCompare(remainingToSell, EPSILON) > 0 && tokenLots.length > 0) {
-      const lot = tokenLots[0]!;
+    while (decimalCompare(remainingToSell, EPSILON) > 0 && lotHead < tokenLots.length) {
+      const lot = tokenLots[lotHead]!;
+      if (decimalCompare(lot.remainingQty, EPSILON) <= 0) {
+        lotHead += 1;
+        continue;
+      }
       const consumed = decimalMin(lot.remainingQty, remainingToSell);
       if (decimalCompare(consumed, EPSILON) <= 0) {
-        tokenLots.shift();
+        lotHead += 1;
         continue;
       }
 
@@ -277,8 +291,9 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
       }
 
       lot.remainingQty = decimalSub(lot.remainingQty, consumed);
-      if (decimalCompare(lot.remainingQty, EPSILON) <= 0) tokenLots.shift();
+      if (decimalCompare(lot.remainingQty, EPSILON) <= 0) lotHead += 1;
     }
+    lotHeads.set(trade.mint, lotHead);
 
     position.matchedQuantity = decimalAdd(position.matchedQuantity, matchedQuantity);
     unmatchedSaleQuantity = decimalAdd(unmatchedSaleQuantity, decimalMax(ZERO, remainingToSell));
@@ -298,14 +313,6 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
       closedTrades += 1;
       fullyPricedTrades += 1;
       if (decimalCompare(salePnl, ZERO) > 0) wins += 1;
-      equity = decimalAdd(equity, salePnl);
-      if (decimalCompare(equity, peak) > 0) peak = equity;
-      if (decimalCompare(peak, ZERO) > 0) {
-        const drawdown = decimalToNumber(decimalDiv(decimalSub(peak, equity), peak));
-        maxDrawdownPct = Math.max(maxDrawdownPct, drawdown);
-      } else if (decimalCompare(equity, ZERO) < 0) {
-        maxDrawdownPct = 1;
-      }
     }
 
     if (fullyKnownAndPriced) {
@@ -326,7 +333,9 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
     const position = positionFor(mint);
     let quantity = ZERO;
     let knownCostBasisUsd = ZERO;
-    for (const lot of tokenLots) {
+    const lotHead = lotHeads.get(mint) ?? 0;
+    for (let index = lotHead; index < tokenLots.length; index += 1) {
+      const lot = tokenLots[index]!;
       if (decimalCompare(lot.remainingQty, EPSILON) <= 0) continue;
       quantity = decimalAdd(quantity, lot.remainingQty);
       openLots.push(lot);
@@ -366,7 +375,7 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
     closedTrades,
     wins,
     winRate: closedTrades > 0 ? wins / closedTrades : null,
-    maxDrawdownPct: closedTrades > 0 ? maxDrawdownPct : null,
+    maxDrawdownPct: null,
     eligibleTrades,
     fullyPricedTrades,
     coverageRatio: eligibleTrades > 0 ? fullyPricedTrades / eligibleTrades : 0,

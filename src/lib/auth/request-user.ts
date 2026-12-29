@@ -1,17 +1,37 @@
 import type { NextRequest } from "next/server";
-import type { User } from "@supabase/supabase-js";
-import { getAdminSupabase } from "@/lib/supabase/admin";
+import { createHash } from "node:crypto";
+import { queryOne } from "@/lib/db/neon";
 
-export async function getRequestUser(request: NextRequest): Promise<User | null> {
+export type AppUser = {
+  id: string;
+  handle: string | null;
+  display_name: string | null;
+  wallet_address: string;
+};
+
+function sessionToken(request: NextRequest): string | null {
+  const cookie = request.cookies.get("ta_session")?.value;
+  if (cookie) return cookie;
   const authorization = request.headers.get("authorization");
-  if (!authorization?.startsWith("Bearer ")) return null;
-  const token = authorization.slice("Bearer ".length).trim();
-  if (!token) return null;
+  if (authorization?.startsWith("Bearer ")) {
+    return authorization.slice("Bearer ".length).trim() || null;
+  }
+  return null;
+}
 
+export async function getRequestUser(request: NextRequest): Promise<AppUser | null> {
+  const token = sessionToken(request);
+  if (!token || token.length < 32 || token.length > 256) return null;
+  const tokenHash = createHash("sha256").update(token).digest("hex");
   try {
-    const { data, error } = await getAdminSupabase().auth.getUser(token);
-    if (error || !data.user) return null;
-    return data.user;
+    return await queryOne<AppUser>(
+      `select p.id, p.handle, p.display_name, s.wallet_address
+       from public.wallet_sessions s
+       join public.profiles p on p.id = s.user_id
+       where s.token_hash = $1 and s.expires_at > now()
+       limit 1`,
+      [tokenHash],
+    );
   } catch {
     return null;
   }

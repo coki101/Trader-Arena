@@ -1,4 +1,4 @@
-# PnL readiness audit — 2026-12-29
+> Historical audit snapshot from 2026-12-29, written before the Neon refactor. The Supabase references below describe the then-current architecture and are not the current runtime design. See docs/architecture.md and docs/database-schema.md for the current Neon implementation.\n\n# PnL readiness audit — 2026-12-29
 
 ## Repository baseline
 

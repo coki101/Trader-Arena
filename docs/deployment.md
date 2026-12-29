@@ -3,42 +3,46 @@
 ## Required services
 
 - Node.js 22 runtime.
-- Supabase project with Auth Web3 configured for Solana.
-- Helius API access with getTransactionsForAddress RPC enabled.
-- Birdeye API access for historical USD price marks (required for comparable SOL-quoted PnL and Alpha Call resolution).
+- Neon PostgreSQL.
+- Helius API access with getTransactionsForAddress enabled.
+- Birdeye API access for historical USD price marks.
 - Vercel or another Next.js host with scheduled invocation support.
+- Optional Solscan Pro API key for automated explorer comparison.
 
 ## Local setup
 
-1. Clone the repository.
-2. Install Node.js 22 or newer.
-3. Copy .env.example to .env.local.
-4. Fill the Supabase public URL and anon key, service role key, Helius key, Birdeye key and CRON_SECRET.
-5. Apply SQL migrations in supabase/migrations to a new Supabase project.
-6. In Supabase Auth, enable Web3 authentication for Solana and configure allowed site URLs/redirect origins for local and production domains.
-7. Run npm install, npm run dev.
+1. Clone the repository and install Node.js 22+.
+2. Copy .env.example to .env.local.
+3. Configure the Neon pooled DATABASE_URL and direct DATABASE_URL_UNPOOLED.
+4. Configure Helius, Birdeye, CRON_SECRET and NEXT_PUBLIC_APP_URL.
+5. Run npm run db:push and npm run db:verify.
+6. If migrating an existing Trader Arena database, follow the one-time transfer steps in development-setup.md.
+7. Run npm install, then npm run dev.
 
 ## Production environment variables
 
-- NEXT_PUBLIC_SUPABASE_URL
-- NEXT_PUBLIC_SUPABASE_ANON_KEY
-- SUPABASE_SERVICE_ROLE_KEY
+Required:
+- DATABASE_URL — Neon pooled connection string for runtime traffic.
+- DATABASE_URL_UNPOOLED — direct Neon connection string for migration jobs.
 - HELIUS_API_KEY
 - BIRDEYE_API_KEY
 - CRON_SECRET
 - NEXT_PUBLIC_APP_URL
 
-Only the first two are public. Keep every other value in server-only host configuration.
+Optional: SOLSCAN_API_KEY.
+
+Keep both Neon URLs and all provider/cron keys in server-only host configuration. Do not expose them with a NEXT_PUBLIC_ prefix.
 
 ## Vercel
 
 1. Import coki101/Trader-Arena.
 2. Set Node.js runtime to 22.
-3. Configure all environment variables for Preview and Production as appropriate.
+3. Configure the environment variables for Preview and Production.
 4. Deploy the application.
-5. Configure the cron secret in project environment. The configured cron schedule is defined in vercel.json and invokes /api/jobs/sync every five minutes. Confirm that the selected hosting plan permits this frequency; otherwise use an external scheduler to call the same authenticated endpoint.
-6. Check /api/health for presence of required configuration flags. This endpoint explicitly does not confirm that provider credentials work.
-7. Verify a wallet connection, Supabase signature login, wallet track flow, a live Helius page, Birdeye historical prices, scheduled job recovery and call resolution in Preview before enabling production.
+5. Apply schema migrations from a controlled deployment step using DATABASE_URL_UNPOOLED and npm run db:push.
+6. Configure the cron schedule in vercel.json, which invokes /api/jobs/sync. Confirm that the selected hosting plan permits the configured frequency; otherwise use an external scheduler to call the same authenticated endpoint.
+7. Check /api/health for configuration presence, then perform a real database query and SIWS login in Preview.
+8. Verify a live Helius page, Birdeye historical prices, scheduled job recovery and Alpha Call resolution before production.
 
 ## Manual cron test
 
@@ -46,13 +50,14 @@ Send GET /api/jobs/sync with Authorization: Bearer <CRON_SECRET>. Requests witho
 
 ## Operational checklist
 
-- Confirm migration and RLS policy execution in Supabase.
-- Confirm Web3 Solana sign-in allowed origins.
+- Confirm Neon migrations and the schema_migrations ledger.
+- Confirm Neon backups / point-in-time recovery settings.
+- Verify SIWS challenge expiry, one-time nonce consumption and session cookie behaviour.
 - Confirm Helius method access and history pagination for real sample wallets.
 - Confirm Birdeye historical price responses and pricing limits.
 - Inspect logs for retries, 429s, unknown quotes and partial histories.
 - Verify that incomplete coverage wallets do not appear in the leaderboard.
-- Keep a staging Supabase project and separate API credentials.
-- Configure backups, alerts and key rotation.
+- Keep production and preview databases / API credentials separate.
+- Rotate database and provider credentials; never log raw session cookies.
 
-A live database, production deployment and real wallet sync have not yet been performed as part of this repository-writing session.
+A live database migration, production deployment and real wallet sync have not yet been performed as part of this repository-writing session.

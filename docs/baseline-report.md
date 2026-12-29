@@ -1,4 +1,4 @@
-# Baseline report — 2026-12-29
+> Historical baseline snapshot taken before the Neon refactor. Supabase references below describe the original repository state and are not current configuration. See docs/development-setup.md for the current Neon setup.\n\n# Baseline report — 2026-12-29
 
 ## Repository state before this milestone
 

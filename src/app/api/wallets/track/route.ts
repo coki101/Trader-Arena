@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getAdminSupabase } from "@/lib/supabase/admin";
+import { query, queryOne, withTransaction } from "@/lib/db/neon";
 import { getRequestUser } from "@/lib/auth/request-user";
 import { isSolanaAddress } from "@/modules/wallets/address";
 
@@ -23,46 +23,33 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const db = getAdminSupabase();
-    const address = parsed.data.address;
-    const { error: createError } = await db.from("tracked_wallets").upsert({
-      address,
-      created_by: user.id,
-      display_label: parsed.data.label || null,
-      is_public: true,
-    }, { onConflict: "address", ignoreDuplicates: true });
-    if (createError) throw new Error(createError.message);
+    const wallet = await withTransaction(async (client) => {
+      const result = await client.query(
+        `insert into public.tracked_wallets(address, created_by, display_label, is_public)
+         values ($1,$2,$3,true)
+         on conflict (address) do update set updated_at = tracked_wallets.updated_at
+         returning id,address,sync_status,history_complete`,
+        [parsed.data.address, user.id, parsed.data.label || null],
+      );
+      const tracked = result.rows[0] as {
+        id: string; address: string; sync_status: string; history_complete: boolean;
+      };
 
-    const { data: wallet, error: walletError } = await db
-      .from("tracked_wallets").select("id,address,sync_status,history_complete").eq("address", address).single();
-    if (walletError || !wallet) throw new Error(walletError?.message ?? "Could not load tracked wallet.");
-
-    const { error: watchlistError } = await db.from("watchlists").upsert({
-      user_id: user.id,
-      wallet_id: wallet.id,
-    }, { onConflict: "user_id,wallet_id", ignoreDuplicates: true });
-    if (watchlistError) throw new Error(watchlistError.message);
-
-    if (wallet.sync_status !== "synced") {
-      const { data: activeJobs, error: activeJobError } = await db
-        .from("ingestion_jobs")
-        .select("id")
-        .eq("wallet_id", wallet.id)
-        .eq("job_type", "wallet_sync")
-        .in("status", ["queued", "processing"])
-        .limit(1);
-      if (activeJobError) throw new Error(activeJobError.message);
-      if (!activeJobs?.length) {
-        const { error: jobError } = await db.from("ingestion_jobs").insert({
-          wallet_id: wallet.id,
-          job_type: wallet.history_complete ? "wallet_refresh" : "wallet_sync",
-          status: "queued",
-          attempts: 0,
-          progress: {},
-        });
-        if (jobError && jobError.code !== "23505") throw new Error(jobError.message);
+      await client.query(
+        `insert into public.watchlists(user_id, wallet_id)
+         values ($1,$2) on conflict (user_id,wallet_id) do nothing`,
+        [user.id, tracked.id],
+      );
+      if (tracked.sync_status !== "synced") {
+        await client.query(
+          `insert into public.ingestion_jobs(wallet_id, job_type, status, attempts, progress)
+           values ($1,$2,'queued',0,'{}'::jsonb)
+           on conflict do nothing`,
+          [tracked.id, tracked.history_complete ? "wallet_refresh" : "wallet_sync"],
+        );
       }
-    }
+      return tracked;
+    });
 
     return NextResponse.json({
       ok: true,

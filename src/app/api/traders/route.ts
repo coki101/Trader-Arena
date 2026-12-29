@@ -1,15 +1,20 @@
 import { NextResponse } from "next/server";
-import { getAdminSupabase } from "@/lib/supabase/admin";
+import { query } from "@/lib/db/neon";
 
 export async function GET() {
   try {
-    const { data, error } = await getAdminSupabase()
-      .from("trader_metrics")
-      .select("wallet_id,realized_pnl_usd,closed_trades,win_rate,max_drawdown_pct,coverage_ratio,reputation_score,confidence_score,history_complete,updated_at,tracked_wallet:tracked_wallets(address,display_label)")
-      .order("updated_at", { ascending: false })
-      .limit(50);
-    if (error) throw new Error(error.message);
-    return NextResponse.json({ traders: data ?? [] });
+    const traders = await query(
+      `select tm.wallet_id, tm.realized_pnl_usd, tm.closed_trades, tm.win_rate,
+              tm.max_drawdown_pct, tm.coverage_ratio, tm.reputation_score,
+              tm.confidence_score, tm.history_complete, tm.updated_at,
+              jsonb_build_object('address',tw.address,'display_label',tw.display_label) as tracked_wallet
+       from public.trader_metrics tm
+       join public.tracked_wallets tw on tw.id = tm.wallet_id
+       where tw.is_public = true
+       order by tm.updated_at desc
+       limit 50`,
+    );
+    return NextResponse.json({ traders });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Trader directory unavailable.";
     return NextResponse.json({ error: message }, { status: 503 });

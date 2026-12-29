@@ -11,7 +11,14 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:push": "node scripts/migrate-neon.mjs",
+    "db:verify": "node scripts/migrate-neon.mjs --verify",
+    "accounting:verify": "node scripts/accounting-ops.mjs verify",
+    "accounting:audit": "node scripts/accounting-ops.mjs audit",
+    "accounting:backfill": "node scripts/accounting-ops.mjs backfill",
+    "accounting:full-backfill": "node scripts/accounting-ops.mjs backfill --full",
+    "accounting:verify-chain": "node scripts/accounting-ops.mjs verify-chain"
   },
   "dependencies": {
     "@blixtrade/solana-wallet-tracker": "github:blixtrade/solana-wallet-tracker#6b3b2955623b9b09f3c99890d4cf87941c7c6d94",
@@ -20,11 +27,13 @@
     "@solana/kit-plugin-wallet": "0.23.0",
     "@solana/react": "8.7.0",
     "@solana/wallet-standard-util": "1.2.0",
-    "@supabase/supabase-js": "2.76.1",
     "next": "16.4.5",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "zod": "4.1.12"
+    "zod": "4.1.12",
+    "@neondatabase/serverless": "1.2.2",
+    "bs58": "6.0.0",
+    "tweetnacl": "1.0.3"
   },
   "devDependencies": {
     "@eslint/eslintrc": "3.3.1",
@@ -35,6 +44,7 @@
     "eslint-config-next": "16.4.5",
     "prettier": "3.6.2",
     "typescript": "5.9.2",
-    "vitest": "4.1.12"
+    "vitest": "4.1.12",
+    "@types/tweetnacl": "1.0.6"
   }
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getAdminSupabase } from "@/lib/supabase/admin";
+import { query, queryOne } from "@/lib/db/neon";
 import { getRequestUser } from "@/lib/auth/request-user";
 import { isSolanaAddress } from "@/modules/wallets/address";
 
@@ -13,15 +13,24 @@ const callSchema = z.object({
   expiresAt: z.string().datetime(),
 });
 
+const callSelect = `
+  select c.id,c.mint,c.direction,c.entry_price_usd,c.target_price_usd,
+         c.timeframe,c.created_at,c.expires_at,c.status,
+         jsonb_build_object('handle',p.handle,'display_name',p.display_name) as author,
+         case when cr.id is null then null else jsonb_build_object(
+           'resolution_price_usd',cr.resolution_price_usd,
+           'return_pct',cr.return_pct,'outcome',cr.outcome,
+           'data_source',cr.data_source,'resolved_at',cr.resolved_at
+         ) end as result
+  from public.alpha_calls c
+  join public.profiles p on p.id = c.author_id
+  left join public.alpha_call_results cr on cr.call_id = c.id
+`;
+
 export async function GET() {
   try {
-    const { data, error } = await getAdminSupabase()
-      .from("alpha_calls")
-      .select("id,mint,direction,entry_price_usd,target_price_usd,timeframe,created_at,expires_at,status,author:profiles(handle,display_name),result:alpha_call_results(resolution_price_usd,return_pct,outcome,data_source,resolved_at)")
-      .order("created_at", { ascending: false })
-      .limit(50);
-    if (error) throw new Error(error.message);
-    return NextResponse.json({ calls: data ?? [] });
+    const calls = await query(callSelect + " order by c.created_at desc limit 50");
+    return NextResponse.json({ calls });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Calls unavailable.";
     return NextResponse.json({ error: message }, { status: 503 });
@@ -31,7 +40,6 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const user = await getRequestUser(request);
   if (!user) return NextResponse.json({ error: "Connect and verify a wallet to publish a call." }, { status: 401 });
-
   let body: unknown;
   try { body = await request.json(); } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
@@ -45,17 +53,18 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const { data, error } = await getAdminSupabase().from("alpha_calls").insert({
-      author_id: user.id,
-      mint: parsed.data.mint,
-      direction: parsed.data.direction,
-      entry_price_usd: parsed.data.entryPriceUsd,
-      target_price_usd: parsed.data.targetPriceUsd ?? null,
-      timeframe: parsed.data.timeframe,
-      expires_at: parsed.data.expiresAt,
-    }).select("id,mint,direction,entry_price_usd,target_price_usd,timeframe,created_at,expires_at,status").single();
-    if (error) throw new Error(error.message);
-    return NextResponse.json({ call: data }, { status: 201 });
+    const call = await queryOne(
+      `insert into public.alpha_calls(
+         author_id,mint,direction,entry_price_usd,target_price_usd,timeframe,expires_at
+       )
+       values ($1,$2,$3,$4,$5,$6,$7)
+       returning id,mint,direction,entry_price_usd,target_price_usd,timeframe,created_at,expires_at,status`,
+      [
+        user.id, parsed.data.mint, parsed.data.direction, parsed.data.entryPriceUsd,
+        parsed.data.targetPriceUsd ?? null, parsed.data.timeframe, parsed.data.expiresAt,
+      ],
+    );
+    return NextResponse.json({ call }, { status: 201 });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Could not publish call.";
     return NextResponse.json({ error: message }, { status: 500 });

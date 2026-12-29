@@ -5,25 +5,27 @@
 | Capability | Owner in Trader Arena | Upstream source |
 |---|---|---|
 | Next.js app and route composition | Trader Arena | Solana Foundation starter patterns |
-| Wallet connection | Solana Kit + Wallet Standard provider | Solana Foundation Supabase Auth template |
-| Wallet signature / session match | src/modules/auth/wallet-auth.ts | Adapted from template SIWS flow |
+| Wallet connection | Solana Kit + Wallet Standard provider | Solana Foundation starter patterns |
+| Wallet signature / session match | src/modules/auth/wallet-auth.ts and /api/auth/* | SIWS specification / Wallet Standard |
+| Server-side identity and session | Neon wallet_auth_challenges and wallet_sessions | Custom |
 | Wallet history provider | src/providers/helius.ts | Helius getTransactionsForAddress RPC |
 | First-pass swap/transfer classification | pinned @blixtrade/solana-wallet-tracker | Blixtrade wallet tracker |
 | Historical USD quote marks | src/providers/birdeye.ts | Birdeye historical-price endpoint |
-| Persistent storage and RLS | Supabase PostgreSQL | Custom schema/migrations |
+| Persistent storage and transactions | Neon PostgreSQL | Custom SQL baseline and migrations |
 | FIFO lots and known-basis accounting | src/modules/accounting/fifo.ts | Custom implementation; Dorado FIFO only a reference |
 | Reputation model | src/modules/reputation/score.ts | Custom, versioned and explainable |
-| Alpha Calls | Supabase + API routes | Custom |
-| Battles and social graph | Supabase schema + future API modules | Custom |
+| Alpha Calls | Neon + Next.js API routes | Custom |
+| Battles and social graph | Neon schema + API modules | Custom |
 
 ## Deliberate exclusions
 
 1. No second PnL engine. Blixtrade's PnL module is average-cost and remains a reference. Solana Foundation's portfolio aggregate is also not a persistent FIFO lot ledger.
-2. No Prisma. Supabase Postgres and Supabase JS are the single persistence access path.
+2. No Prisma. Neon Postgres and the Neon serverless driver are the single persistence access path.
 3. No Redis/BullMQ in the first release. The current queue is a Postgres-backed ingestion_jobs table run by a scheduled worker. Add an external queue only after throughput and retry metrics justify it.
 4. No Helius SDK package yet. The selected Kit 8.x wallet stack and the inspected SDK peer range are incompatible without further package resolution. A small server-side provider calls the current Helius RPC method directly.
 5. No Pump.fun live discovery in the initial wallet-tracking slice. Launch feed integration is optional and separate from account history.
 6. No copy trading or private-key handling. The product is read-only and informational.
+7. No browser database connection. Authorization and data access are enforced by Next.js server handlers; Neon connection strings remain server-side.
 
 ## Pinning and license policy
 
@@ -35,7 +37,7 @@
 
 ## MVP implementation order
 
-1. Wallet Standard connect and verified Supabase session.
+1. Wallet Standard connect and server-verified SIWS session.
 2. Register a connected wallet and track a public wallet.
 3. Helius historical pagination with durable cursor and idempotent signature keys.
 4. Normalize buy/sell/swap/transfer rows. Unknown cases remain unpriced/unclassified.
