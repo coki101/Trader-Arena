@@ -8,7 +8,7 @@
 4. The scheduled GET /api/jobs/sync route authenticates with CRON_SECRET and atomically claims work using the database RPC.
 5. fetchWalletHistory calls Helius getTransactionsForAddress with full transaction details, ascending order, a bounded page size, successful status and token-account balance-change filters. Further pages use Helius paginationToken.
 6. Raw history is persisted by (wallet_id, signature). Normalized parser results are persisted by the same key.
-7. FIFO positions, metrics and reputation snapshots are rebuilt from persisted, ordered trades.
+7. FIFO positions, metrics and reputation snapshots are rebuilt from persisted, ordered buys, sells and external transfers. Accounting reads are paged in 1,000-row slices with a 50,000-event replay ceiling; reaching the ceiling suppresses the reputation score and marks accounting history incomplete.
 8. The next cursor is stored only after page persistence; the job returns to the queue when Helius supplies a pagination token.
 
 ## Queue guarantees

@@ -18,7 +18,7 @@ Supabase PostgreSQL is the only persistence layer. The initial migration is:
 - swaps: parser-normalized trade or transfer record. Unique key (wallet_id, signature). Kind is constrained to buy, sell, swap, transfer_in or transfer_out.
 - trading_positions: current aggregate position per wallet/mint, known cost basis and unknown basis quantity.
 - position_lots: remaining FIFO acquisition lots. A null unit cost is a deliberately unknown cost basis.
-- trader_metrics: current computed metrics and score version per wallet.
+- trader_metrics: current computed metrics and score version per wallet, including unmatched transfer-out quantity.
 - reputation_snapshots: append-only scored metric snapshots.
 
 Amounts use high-precision numeric columns rather than floating-point SQL types. App calculations use JavaScript numbers at the current stage; this should move to a decimal library before larger balances or precision-sensitive accounting are exposed to institutional users.

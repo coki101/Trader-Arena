@@ -22,6 +22,7 @@ type WalletPayload = {
     reputation_score: number | null;
     confidence_score: number | string | null;
     score_reason: string | null;
+    history_complete: boolean;
   } | null;
   positions: Array<{ mint: string; quantity: number | string; known_cost_basis_usd: number | string; unknown_basis_quantity: number | string }>;
   activity: Array<{ signature: string; kind: string; mint: string; token_amount: number | string; quote_asset: string | null; quote_amount: number | string | null; quote_value_usd: number | string | null; block_time: string }>;
@@ -72,10 +73,11 @@ export default function TraderProfilePage() {
       </div>
 
       <section className="panel">
-        <div className="panel-head"><div><h2>Data quality</h2><div className="panel-subtitle">Coverage is a prerequisite for public reputation.</div></div><span className="verified-label">{data.wallet.history_complete ? "HISTORY COMPLETE" : "HISTORY INCOMPLETE"}</span></div>
+        <div className="panel-head"><div><h2>Data quality</h2><div className="panel-subtitle">Coverage is a prerequisite for public reputation.</div></div><span className="verified-label">{data.wallet.history_complete && metrics?.history_complete ? "INDEX + ACCOUNTING COMPLETE" : "INDEX / ACCOUNTING INCOMPLETE"}</span></div>
         <div className="detail-row"><span className="muted">Index status</span><strong>{data.wallet.sync_status}</strong></div>
         <div className="detail-row"><span className="muted">Indexed transactions</span><strong>{data.wallet.indexed_transactions}</strong></div>
         <div className="detail-row"><span className="muted">Accounting coverage</span><strong>{metrics?.coverage_ratio == null ? "—" : (Number(metrics.coverage_ratio) * 100).toFixed(1) + "%"}</strong></div>
+        <div className="detail-row"><span className="muted">Accounting replay</span><strong>{metrics?.history_complete ? "Complete" : "Incomplete / capped"}</strong></div>
         <div className="detail-row"><span className="muted">Max realized drawdown</span><strong>{metrics?.max_drawdown_pct == null ? "—" : (Number(metrics.max_drawdown_pct) * 100).toFixed(1) + "%"}</strong></div>
         {data.wallet.last_error ? <div className="inline-message">{data.wallet.last_error}</div> : null}
       </section>
