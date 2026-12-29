@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/providers/auth-provider";
+import Link from "next/link";
 
 type AlphaCall = {
   id: string;
@@ -109,7 +110,7 @@ export default function CallsPage() {
                     <span className="call-status">{call.status}</span>
                     <span className="muted small">{call.timeframe}</span>
                   </div>
-                  <div className="wallet-cell call-mint">{call.mint.slice(0, 8)}…{call.mint.slice(-8)}</div>
+                  <Link className="wallet-cell call-mint" href={`/calls/${call.id}`}>{call.mint.slice(0, 8)}…{call.mint.slice(-8)} · View call ↗</Link>
                   <div className="call-metrics">
                     <div><span>Entry</span><strong>{Number(call.entry_price_usd).toPrecision(5)} USD</strong></div>
                     <div><span>Target</span><strong>{call.target_price_usd == null ? "—" : Number(call.target_price_usd).toPrecision(5) + " USD"}</strong></div>
