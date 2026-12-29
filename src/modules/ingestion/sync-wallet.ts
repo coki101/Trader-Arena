@@ -10,6 +10,7 @@ type TrackedWallet = {
   id: string;
   address: string;
   sync_cursor: string | null;
+  indexed_transactions: number;
 };
 
 function numeric(value: unknown): number | null {
@@ -155,7 +156,7 @@ export async function syncWalletPage(walletId: string) {
   const db = getAdminSupabase();
   const { data: wallet, error: walletError } = await db
     .from("tracked_wallets")
-    .select("id,address,sync_cursor")
+    .select("id,address,sync_cursor,indexed_transactions")
     .eq("id", walletId)
     .single();
 
@@ -256,7 +257,7 @@ export async function syncWalletPage(walletId: string) {
       sync_status: historyComplete ? "synced" : "partial",
       last_synced_at: new Date().toISOString(),
       last_error: null,
-      indexed_transactions: transactionRows.length,
+      indexed_transactions: (Number(tracked.indexed_transactions) || 0) + transactionRows.length,
       history_complete: historyComplete,
       updated_at: new Date().toISOString(),
     })
