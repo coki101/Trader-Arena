@@ -9,7 +9,7 @@ This report records a source-level review of the Neon implementation on `feat/ac
 - Repository: `coki101/Trader-Arena`
 - Working branch: `feat/accounting-ops-verification`
 - Pull request: [#1 — Replace Supabase with Neon PostgreSQL and server-verified SIWS](https://github.com/coki101/Trader-Arena/pull/1)
-- Reviewed branch head: `d0feadac1fe90497d0e6a6292c695a21771000cf`
+- Reviewed branch head: `3cba705dfcbf6326f99229106268adb48f2fefe9`
 - `main` remains on the Supabase implementation until PR #1 is merged. Neon work must be reviewed and merged before deploying this branch as the canonical application.
 
 The user's later architecture decision to use Neon supersedes the older Prompt 03.1 instruction to keep Supabase. This implementation keeps Neon as the target database.
@@ -43,6 +43,7 @@ The user's later architecture decision to use Neon supersedes the older Prompt 0
 - `src/providers/dexscreener.ts`
 - `tests/dexscreener.test.ts`
 - `docs/accounting-methodology.md`
+- `docs/prompt-03-1-completion-report.md`
 
 The wider Neon branch also contains `db/migrations/0001_neon_baseline.sql`, the migration runner, accounting operations scripts, FIFO/valuation modules, and existing tests.
 
