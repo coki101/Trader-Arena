@@ -36,6 +36,54 @@ function decimalString(value: unknown): string | null {
   try { return decimal(value); } catch { return null; }
 }
 
+
+function hasMultipleWalletTokenMintsChanged(tx: HeliusTransaction, walletAddress: string): boolean {
+  const preEntries = tx.meta?.preTokenBalances;
+  const postEntries = tx.meta?.postTokenBalances;
+  if (!Array.isArray(preEntries) || !Array.isArray(postEntries)) return false;
+
+  function totals(entries: unknown[]): Map<string, { amount: bigint; decimals: number }> {
+    const result = new Map<string, { amount: bigint; decimals: number }>();
+    for (const raw of entries) {
+      if (!raw || typeof raw !== "object") continue;
+      const entry = raw as {
+        owner?: unknown;
+        mint?: unknown;
+        uiTokenAmount?: { amount?: unknown; decimals?: unknown };
+      };
+      if (entry.owner !== walletAddress || typeof entry.mint !== "string") continue;
+      const amount = entry.uiTokenAmount?.amount;
+      const decimals = entry.uiTokenAmount?.decimals;
+      if (typeof amount !== "string" || !/^\\d+$/.test(amount) ||
+          typeof decimals !== "number" || !Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+        continue;
+      }
+      const previous = result.get(entry.mint);
+      if (previous && previous.decimals !== decimals) continue;
+      result.set(entry.mint, {
+        amount: (previous?.amount ?? 0n) + BigInt(amount),
+        decimals,
+      });
+    }
+    return result;
+  }
+
+  const before = totals(preEntries);
+  const after = totals(postEntries);
+  const changedMints = new Set([...before.keys(), ...after.keys()]);
+  let changedCount = 0;
+  for (const mint of changedMints) {
+    const pre = before.get(mint);
+    const post = after.get(mint);
+    const decimals = post?.decimals ?? pre?.decimals;
+    if (decimals === undefined) continue;
+    const delta = (post?.amount ?? 0n) - (pre?.amount ?? 0n);
+    if (delta !== 0n) changedCount += 1;
+    if (changedCount > 1) return true;
+  }
+  return false;
+}
+
 async function quoteValueUsd(quote: string, amount: string, blockTime: number): Promise<string | null> {
   if (!amount || decimalCompare(amount, "0") <= 0) return null;
   if (["USD", "USDC", "USDT", "USDS", "PYUSD"].includes(quote.toUpperCase())) return amount;
@@ -337,6 +385,14 @@ export async function syncWalletPage(walletId: string, mode: "backfill" | "refre
 
       // Failed transactions are retained for audit but are not part of successful coverage.
       if (!isSuccessfulHeliusTransaction(tx)) continue;
+
+      if (hasMultipleWalletTokenMintsChanged(tx, tracked.address)) {
+        normalizationOutcomes.set(signature, {
+          status: "unsupported_type",
+          reason: "Multiple wallet-owned token mints changed in one transaction; the single-leg parser cannot safely account for this swap.",
+        });
+        continue;
+      }
 
       let parsed: ReturnType<typeof parseWalletTx>;
       try {
