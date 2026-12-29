@@ -24,7 +24,7 @@ Run:
     npm run db:verify
     npm run accounting:verify
 
-The migration runner reads db/migrations/, applies pending SQL files transactionally, and records them in public.schema_migrations. It checks the accounting tables, wallet-session tables and SQL RPCs.
+The migration runner reads db/migrations/, applies pending SQL files transactionally, and records them in public.schema_migrations. It checks the accounting tables, wallet-session tables and SQL RPCs. Migration `0002_accounting_replay_index.sql` adds the composite `(wallet_id, block_time, signature, leg_index)` index used by deterministic FIFO replay.
 
 Requires Node.js 22+, network access and psql-compatible PostgreSQL tooling for migration administration.
 
@@ -55,7 +55,7 @@ After applying the Neon baseline and deploying the code from this branch, run a 
 
 This populates normalization statuses for legacy transactions; the field is part of the Neon baseline schema. Full mode is explicit, refuses to run while active jobs exist, resets wallet cursors and re-fetches history; it does not delete existing transaction or swap rows. This can consume provider quota. Review the target Neon project and Helius limits before starting.
 
-The CLI queues one wallet job per tracked wallet and calls the authenticated worker until no jobs remain or --max-rounds=N is reached. The worker ingests one Helius history page per request. Failed or pending jobs prevent a success exit and must be investigated before rerunning.
+The CLI queues one wallet job per tracked wallet and calls the authenticated worker until no jobs remain or --max-rounds=N is reached. The worker ingests one Helius history page per request. FIFO rebuild reads at most 50,001 normalized events in one bounded query; histories above the 50,000-event replay cap are marked incomplete and cannot be considered rankable. Failed or pending jobs prevent a success exit and must be investigated before rerunning.
 
 ## Data-quality audit and independent chain evidence
 
