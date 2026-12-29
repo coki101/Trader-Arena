@@ -4,30 +4,43 @@ import { resolveExpiredAlphaCalls } from "@/modules/alpha-calls/resolve-expired"
 
 type QueueJob = { id: string; wallet_id: string; attempts: number };
 
-export async function runWalletSyncJobs(limit = 3) {
+export async function runWalletSyncJobs(limit = 1) {
   const db = getAdminSupabase();
-  const { data: jobs, error } = await db
+
+  // Serverless invocations may terminate unexpectedly; release expired processing leases.
+  const staleBefore = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  const { error: recoveryError } = await db
     .from("ingestion_jobs")
-    .select("id,wallet_id,attempts")
+    .update({
+      status: "queued",
+      started_at: null,
+      last_error: "Recovered abandoned processing lease.",
+    })
     .eq("job_type", "wallet_sync")
-    .eq("status", "queued")
-    .order("created_at", { ascending: true })
-    .limit(limit);
+    .eq("status", "processing")
+    .lt("started_at", staleBefore);
+  if (recoveryError) throw new Error(recoveryError.message);
+
+  // The SQL function locks candidate rows with FOR UPDATE SKIP LOCKED.
+  const { data: jobs, error } = await db.rpc("claim_wallet_sync_jobs", {
+    p_limit: Math.max(1, Math.min(limit, 5)),
+  });
 
   if (error) throw new Error(error.message);
   const results: Array<{ jobId: string; status: string; detail?: string }> = [];
 
   for (const job of (jobs ?? []) as QueueJob[]) {
-    await db.from("ingestion_jobs").update({
-      status: "processing",
-      started_at: new Date().toISOString(),
-      attempts: job.attempts + 1,
-    }).eq("id", job.id);
+    await db.from("tracked_wallets").update({
+      sync_status: "syncing",
+      last_error: null,
+      updated_at: new Date().toISOString(),
+    }).eq("id", job.wallet_id);
 
     try {
       const result = await syncWalletPage(job.wallet_id);
-      await db.from("ingestion_jobs").update({
+      const { error: completeError } = await db.from("ingestion_jobs").update({
         status: result.moreHistory ? "queued" : "completed",
+        started_at: null,
         finished_at: result.moreHistory ? null : new Date().toISOString(),
         last_error: null,
         progress: {
@@ -37,15 +50,22 @@ export async function runWalletSyncJobs(limit = 3) {
           hasMoreHistory: result.moreHistory,
         },
       }).eq("id", job.id);
+      if (completeError) throw new Error(completeError.message);
       results.push({ jobId: job.id, status: result.moreHistory ? "queued" : "completed" });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown sync error";
-      const nextStatus = job.attempts + 1 < 5 ? "queued" : "failed";
-      await db.from("ingestion_jobs").update({
+      const nextStatus = job.attempts < 5 ? "queued" : "failed";
+      const { error: jobError } = await db.from("ingestion_jobs").update({
         status: nextStatus,
+        started_at: null,
         last_error: message.slice(0, 1000),
         finished_at: nextStatus === "failed" ? new Date().toISOString() : null,
       }).eq("id", job.id);
+      if (jobError) {
+        results.push({ jobId: job.id, status: "claim-update-error", detail: jobError.message });
+        continue;
+      }
+
       await db.from("tracked_wallets").update({
         sync_status: "error",
         last_error: message.slice(0, 1000),
