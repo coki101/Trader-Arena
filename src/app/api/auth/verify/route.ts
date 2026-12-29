@@ -78,15 +78,24 @@ export async function POST(request: NextRequest) {
       );
       if (!consumed.rows[0]) throw new Error("Wallet challenge was already consumed.");
 
+      // Serialize sign-ins for this address, then reject ambiguous legacy associations.
+      await client.query(
+        "select pg_advisory_xact_lock(hashtextextended($1, 0))",
+        [challenge.wallet_address],
+      );
       const linked = await client.query(
         `select p.id, p.handle, p.display_name
          from public.connected_wallets cw
          join public.profiles p on p.id = cw.user_id
          where cw.wallet_address = $1
-         limit 1
+         order by cw.created_at asc
+         limit 2
          for update of p`,
         [challenge.wallet_address],
       );
+      if (linked.rows.length > 1) {
+        throw new Error("This wallet is linked to multiple Trader Arena accounts. Merge the duplicate wallet associations before signing in.");
+      }
 
       let profile = linked.rows[0] as { id: string; handle: string | null; display_name: string | null } | undefined;
       if (!profile) {
