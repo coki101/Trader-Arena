@@ -205,6 +205,8 @@ async function audit() {
       csvPath: "reports/solscan-reconciliation.csv",
       rows: evidence.length - 1,
       requiresManualOnChainCrossCheck: true,
+      recentMatchSampleLimit: 500,
+      missingDataSampleLimit: 50,
       note: "Explorer links are evidence only. This report does not claim independent Solscan API verification.",
     },
     samples: {
@@ -214,6 +216,7 @@ async function audit() {
       openPositionsMissingPrice: priceSamples.data ?? [],
       openPositionsUnknownBasis: basisSamples.data ?? [],
       realizedTradeMatches: matchRows.data ?? [],
+      realizedTradeMatchesLimit: 500,
     },
   };
   await mkdir(resolve("reports"), { recursive: true });
