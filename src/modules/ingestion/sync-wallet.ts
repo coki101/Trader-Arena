@@ -235,6 +235,10 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
         ? "Accounting reconciliation is incomplete: unmatched activity, unknown basis or unpriced inventory remains."
         : scored.reason;
 
+  const reconciliationStatus = !replayComplete
+    ? "capped"
+    : accountingHistoryComplete ? "complete" : "incomplete";
+
   await withTransaction(async (client) => {
     await client.query(
       `insert into public.trader_metrics(
@@ -291,10 +295,6 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
       ...(decimalCompare(fifo.unmatchedTransferOutQuantity, "0") > 0 ? [`Unmatched transfer-out quantity: ${fifo.unmatchedTransferOutQuantity}.`] : []),
       ...valuation.warnings,
     ];
-    const reconciliationStatus = !replayComplete
-      ? "capped"
-      : accountingHistoryComplete ? "complete" : "incomplete";
-
     await client.query(
       `insert into public.accounting_reconciliation(
          wallet_id, accounting_version, event_count, unsupported_swap_count,
