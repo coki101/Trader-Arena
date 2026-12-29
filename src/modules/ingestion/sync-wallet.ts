@@ -11,6 +11,11 @@ type TrackedWallet = {
   address: string;
   sync_cursor: string | null;
   indexed_transactions: number;
+  history_complete: boolean;
+  latest_signature: string | null;
+  refresh_cursor: string | null;
+  refresh_newest_signature: string | null;
+  last_refresh_at: string | null;
 };
 
 function numeric(value: unknown): number | null {
@@ -182,19 +187,28 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
   };
 }
 
-export async function syncWalletPage(walletId: string) {
+export async function syncWalletPage(walletId: string, mode: "backfill" | "refresh" = "backfill") {
   const db = getAdminSupabase();
   const { data: wallet, error: walletError } = await db
     .from("tracked_wallets")
-    .select("id,address,sync_cursor,indexed_transactions")
+    .select("id,address,sync_cursor,indexed_transactions,history_complete,latest_signature,refresh_cursor,refresh_newest_signature,last_refresh_at")
     .eq("id", walletId)
     .single();
 
   if (walletError || !wallet) throw new Error(walletError?.message ?? "Tracked wallet not found.");
   const tracked = wallet as TrackedWallet;
   if (!isSolanaAddress(tracked.address)) throw new Error("Stored wallet address is invalid.");
+  if (mode === "refresh" && !tracked.history_complete) {
+    throw new Error("Incremental refresh is only available after the initial backfill is complete.");
+  }
 
-  const page = await fetchWalletHistory(tracked.address, tracked.sync_cursor);
+  const cursor = mode === "refresh" ? tracked.refresh_cursor : tracked.sync_cursor;
+  const page = await fetchWalletHistory(
+    tracked.address,
+    cursor,
+    mode === "refresh" ? "desc" : "asc",
+  );
+
   const transactionRows = page.data.flatMap((tx) => {
     const signature = signatureOf(tx);
     if (!signature) return [];
@@ -279,34 +293,75 @@ export async function syncWalletPage(walletId: string) {
     }
   }
 
-  const historyComplete = page.paginationToken === null;
   const { count: totalTransactions, error: countError } = await db
     .from("transactions")
     .select("id", { count: "exact", head: true })
     .eq("wallet_id", walletId);
   if (countError) throw new Error(`Could not count indexed transactions: ${countError.message}`);
 
-  const { error: walletUpdateError } = await db
-    .from("tracked_wallets")
-    .update({
+  const now = new Date().toISOString();
+  let moreHistory = false;
+  let completedRefresh = false;
+  let walletUpdate: Record<string, unknown>;
+
+  if (mode === "backfill") {
+    moreHistory = page.paginationToken !== null;
+    const latestOnPage = page.data.length
+      ? signatureOf(page.data[page.data.length - 1]!)
+      : tracked.latest_signature;
+    walletUpdate = {
       sync_cursor: page.paginationToken,
-      sync_status: historyComplete ? "synced" : "partial",
-      last_synced_at: new Date().toISOString(),
+      latest_signature: latestOnPage ?? tracked.latest_signature,
+      sync_status: moreHistory ? "partial" : "synced",
+      last_synced_at: now,
+      last_refresh_at: moreHistory ? tracked.last_refresh_at : now,
       last_error: null,
       indexed_transactions: totalTransactions ?? Number(tracked.indexed_transactions) ?? 0,
-      history_complete: historyComplete,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", walletId);
+      history_complete: !moreHistory,
+      updated_at: now,
+    };
+  } else {
+    const anchorFound = tracked.latest_signature
+      ? page.data.some((tx) => signatureOf(tx) === tracked.latest_signature)
+      : false;
+    const newestSignature = tracked.refresh_cursor
+      ? tracked.refresh_newest_signature ?? tracked.latest_signature
+      : (page.data.length ? signatureOf(page.data[0]!) : tracked.latest_signature);
+    completedRefresh = anchorFound || page.paginationToken === null;
+    moreHistory = !completedRefresh;
 
+    walletUpdate = {
+      refresh_cursor: completedRefresh ? null : page.paginationToken,
+      refresh_newest_signature: completedRefresh ? null : newestSignature,
+      latest_signature: completedRefresh ? (newestSignature ?? tracked.latest_signature) : tracked.latest_signature,
+      sync_status: moreHistory ? "syncing" : "synced",
+      last_synced_at: now,
+      last_refresh_at: completedRefresh ? now : tracked.last_refresh_at,
+      last_error: null,
+      indexed_transactions: totalTransactions ?? Number(tracked.indexed_transactions) ?? 0,
+      history_complete: true,
+      updated_at: now,
+    };
+  }
+
+  const { error: walletUpdateError } = await db
+    .from("tracked_wallets")
+    .update(walletUpdate)
+    .eq("id", walletId);
   if (walletUpdateError) throw new Error(walletUpdateError.message);
 
-  const accounting = await rebuildWalletAccounting(walletId, historyComplete);
+  // Rebuild only after the full backfill or complete newest-first refresh is persisted.
+  const accounting = moreHistory
+    ? null
+    : await rebuildWalletAccounting(walletId, true);
+
   return {
     walletId,
+    mode,
     transactions: transactionRows.length,
     trades: tradeCount,
-    moreHistory: !historyComplete,
+    moreHistory,
     accounting,
+    completedRefresh,
   };
 }

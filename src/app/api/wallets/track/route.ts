@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
     if (createError) throw new Error(createError.message);
 
     const { data: wallet, error: walletError } = await db
-      .from("tracked_wallets").select("id,address,sync_status").eq("address", address).single();
+      .from("tracked_wallets").select("id,address,sync_status,history_complete").eq("address", address).single();
     if (walletError || !wallet) throw new Error(walletError?.message ?? "Could not load tracked wallet.");
 
     const { error: watchlistError } = await db.from("watchlists").upsert({
@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
       if (!activeJobs?.length) {
         const { error: jobError } = await db.from("ingestion_jobs").insert({
           wallet_id: wallet.id,
-          job_type: "wallet_sync",
+          job_type: wallet.history_complete ? "wallet_refresh" : "wallet_sync",
           status: "queued",
           attempts: 0,
           progress: {},

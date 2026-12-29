@@ -27,12 +27,13 @@ export type HeliusHistoryPage = {
 export async function fetchWalletHistory(
   address: string,
   paginationToken?: string | null,
+  sortOrder: "asc" | "desc" = "asc",
 ): Promise<HeliusHistoryPage> {
   if (!env.HELIUS_API_KEY) throw new Error("HELIUS_API_KEY is not configured.");
 
   const options: Record<string, unknown> = {
     limit: 100,
-    sortOrder: "asc",
+    sortOrder,
     transactionDetails: "full",
     filters: {
       status: "succeeded",

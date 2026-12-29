@@ -22,6 +22,12 @@ Migration 202612290002_atomic_wallet_sync_jobs.sql:
 
 A worker invocation processes one bounded page. The Vercel cron schedule is five minutes. This is appropriate for the first implementation but means large historical wallets may take a long time to backfill.
 
+## Incremental refresh
+
+After a completed backfill, the scheduled worker queues a wallet_refresh job for stale synced wallets. Refresh requests use Helius newest-first pagination and stop once the previously stored latest signature is found. If the marker is not in the current page, the refresh cursor is persisted and the same job continues on a later cron invocation. The original latest signature is advanced only after the refresh range is fully traversed. This avoids losing the anchor when a refresh spans multiple pages.
+
+The refresh path upserts signatures idempotently and rebuilds FIFO accounting only after the full refresh window is persisted. New tracked wallets still use the ascending historical backfill cursor; refresh pagination has a separate cursor and newest-signature marker.
+
 ## Idempotency and recovery
 
 - Transaction uniqueness: (wallet_id, signature).
