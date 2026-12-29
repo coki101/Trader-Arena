@@ -115,6 +115,7 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
         unitCostUsd: knownBasis ? totalCost! / trade.tokenAmount : null,
       });
       if (!knownBasis) position.unknownBasisQuantity += trade.tokenAmount;
+      else fullyPricedTrades += 1;
       continue;
     }
 
@@ -122,6 +123,7 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
     const totalSaleQuantity = trade.tokenAmount;
     let remainingToSell = trade.tokenAmount;
     let matchedQuantity = 0;
+    let knownMatchedQuantity = 0;
     let matchedKnownBasis = 0;
     let salePnl = 0;
     let saleHasUnknownBasis = false;
@@ -143,12 +145,12 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
         unknownBasisSoldQuantity += consumed;
       } else {
         const cost = consumed * lot.unitCostUsd;
+        knownMatchedQuantity += consumed;
         matchedKnownBasis += cost;
         position.knownCostBasisUsd = Math.max(0, position.knownCostBasisUsd - cost);
         if (netProceeds !== null) {
           const proceedsShare = netProceeds * (consumed / totalSaleQuantity);
-          const pnl = proceedsShare - cost;
-          salePnl += pnl;
+          salePnl += proceedsShare - cost;
         }
       }
 
@@ -162,29 +164,19 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
     position.matchedQuantity += matchedQuantity;
     unmatchedSaleQuantity += Math.max(0, remainingToSell);
 
-    if (netProceeds !== null && matchedKnownBasis > 0) {
-      const knownProceeds = netProceeds * (matchedKnownBasis /
-        Math.max(matchedKnownBasis, matchedKnownBasis + (saleHasUnknownBasis ? 0 : 0)));
-      // Allocate proceeds only to the known-basis portion; unknown-cost lots do not become zero-cost wins.
-      const knownQty = matchedQuantity - (saleHasUnknownBasis ? 0 : 0);
-      const allocatedProceeds = knownQty > 0
-        ? netProceeds * (knownQty / totalSaleQuantity)
-        : knownProceeds;
-      const recognizedPnl = saleHasUnknownBasis
-        ? allocatedProceeds - matchedKnownBasis
-        : salePnl;
-      if (!saleValueUnknown) {
-        realizedPnlUsd += recognizedPnl;
-        realizedCostBasisUsd += matchedKnownBasis;
-        position.realizedPnlUsd += recognizedPnl;
-        if (recognizedPnl > 0) grossProfitUsd += recognizedPnl;
-        if (recognizedPnl < 0) grossLossUsd += Math.abs(recognizedPnl);
-      }
+    if (netProceeds !== null && knownMatchedQuantity > 0) {
+      // Proceeds are apportioned by the sold quantity. Only known-cost lots contribute to recognized PnL.
+      realizedPnlUsd += salePnl;
+      realizedCostBasisUsd += matchedKnownBasis;
+      position.realizedPnlUsd += salePnl;
+      if (salePnl > 0) grossProfitUsd += salePnl;
+      if (salePnl < 0) grossLossUsd += Math.abs(salePnl);
     }
 
     const fullyMatched = remainingToSell <= EPSILON;
     if (fullyMatched && matchedQuantity > 0 && !saleHasUnknownBasis && !saleValueUnknown && matchedKnownBasis > 0) {
       closedTrades += 1;
+      fullyPricedTrades += 1;
       if (salePnl > 0) wins += 1;
       equity += salePnl;
       peak = Math.max(peak, equity);
