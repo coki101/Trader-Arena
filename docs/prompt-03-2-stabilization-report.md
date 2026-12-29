@@ -15,6 +15,7 @@ The complete Prompt 03.2 instruction was received and reviewed. Work was made di
 - PR #1 remains OPEN and UNMERGED.
 - At initial comparison, work branch was 142 commits ahead and 0 behind main.
 - Current change set is published to the work branch; main was not modified.
+- Latest branch head at this report update: ded3a1162116b002eb15ec1622bfcc5cfe1a27ef.
 
 ## Architecture
 
@@ -127,7 +128,7 @@ No other source file was deleted during this stabilization pass without a depend
 
 ### CI evidence
 
-Latest previously inspected workflow run 52615454074 failed before runner allocation. GitHub reported runner_id = 0 and no executable job steps/logs. Therefore no claim is made that typecheck, lint, tests or build passed. The root cause of runner non-allocation is unknown. The workflow was adjusted to avoid cancel-in-progress behavior, but the new workflow run must allocate a runner before any CI gate can be accepted.
+The latest main CI attempt is run 52618881009. Its first attempt and retry attempt 2 both failed before runner allocation; the job has no executable steps or logs. To isolate the cause, a temporary separate workflow with only a single echo step and runs-on ubuntu-latest was added and triggered by push. Run 52619169158 failed identically with runner_id = 0, runner_name empty, ubuntu-latest label and steps = []. The temporary probe workflow was removed after the diagnostic. This demonstrates that the failure is not caused by the Trader Arena CI commands or their workflow file. The specific GitHub Actions runner-provisioning or account-level cause remains unknown; inspect run annotations through GitHub UI/support if available. No typecheck, lint, unit test, integration test or production build has run.
 
 ## Database, data and backfill
 
