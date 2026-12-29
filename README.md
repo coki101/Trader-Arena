@@ -95,4 +95,4 @@ Application code is MIT. Reused components and exact upstream revisions are docu
 - `npm run accounting:verify` — probe the accounting schema and atomic RPC.
 - `npm run accounting:full-backfill` — replay tracked wallet history after migration 009.
 - `npm run accounting:audit` — export data-quality and Solscan evidence reports.
-- `npm run accounting:verify-chain` — compare raw Helius balances/fees and FIFO PnL arithmetic.
+- `npm run accounting:verify-chain` — compare raw Helius balances/fees and FIFO PnL arithmetic; add `-- --with-solscan` and `SOLSCAN_API_KEY` for a Solscan Pro cross-check.
