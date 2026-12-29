@@ -1,6 +1,10 @@
 import "server-only";
-import { Pool, type QueryResultRow, type PoolClient } from "@neondatabase/serverless";
+import { Pool } from "@neondatabase/serverless";
 import { env } from "@/env";
+
+type NeonClient = Awaited<ReturnType<Pool["connect"]>>;
+
+interface DbRow { [column: string]: unknown; }
 
 declare global {
   // eslint-disable-next-line no-var
@@ -22,24 +26,24 @@ export function getDbPool(): Pool {
   return globalThis.__traderArenaNeonPool;
 }
 
-export async function query<T extends QueryResultRow = QueryResultRow>(
+export async function query<T extends DbRow = DbRow>(
   text: string,
-  values: unknown[] = [],
+  values: any[] = [],
 ): Promise<T[]> {
   const result = await getDbPool().query<T>(text, values);
   return result.rows;
 }
 
-export async function queryOne<T extends QueryResultRow = QueryResultRow>(
+export async function queryOne<T extends DbRow = DbRow>(
   text: string,
-  values: unknown[] = [],
+  values: any[] = [],
 ): Promise<T | null> {
   const result = await getDbPool().query<T>(text, values);
   return result.rows[0] ?? null;
 }
 
 export async function withTransaction<T>(
-  operation: (client: PoolClient) => Promise<T>,
+  operation: (client: NeonClient) => Promise<T>,
 ): Promise<T> {
   const client = await getDbPool().connect();
   try {
