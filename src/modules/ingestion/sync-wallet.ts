@@ -1,0 +1,275 @@
+import { parseWalletTx } from "@blixtrade/solana-wallet-tracker";
+import { getAdminSupabase } from "@/lib/supabase/admin";
+import { fetchWalletHistory, type HeliusTransaction } from "@/providers/helius";
+import { getHistoricalSolUsd } from "@/providers/birdeye";
+import { calculateFifo, type AccountingTrade } from "@/modules/accounting/fifo";
+import { scoreTrader } from "@/modules/reputation/score";
+import { isSolanaAddress } from "@/modules/wallets/address";
+
+type TrackedWallet = {
+  id: string;
+  address: string;
+  sync_cursor: string | null;
+};
+
+function numeric(value: unknown): number | null {
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function signatureOf(tx: HeliusTransaction): string | null {
+  return tx.transaction?.signatures?.[0] ?? tx.signature ?? null;
+}
+
+async function quoteValueUsd(quote: string, amount: number, blockTime: number): Promise<number | null> {
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  if (quote.toUpperCase() === "USD") return amount;
+  if (quote.toUpperCase() !== "SOL") return null;
+  const solPrice = await getHistoricalSolUsd(blockTime);
+  return solPrice ? amount * solPrice : null;
+}
+
+async function feeValueUsd(feeSol: number, blockTime: number): Promise<number | null> {
+  if (!Number.isFinite(feeSol) || feeSol < 0) return null;
+  if (feeSol === 0) return 0;
+  const solPrice = await getHistoricalSolUsd(blockTime);
+  return solPrice ? feeSol * solPrice : null;
+}
+
+export async function rebuildWalletAccounting(walletId: string, historyComplete: boolean) {
+  const db = getAdminSupabase();
+  const { data: rows, error } = await db
+    .from("swaps")
+    .select("signature,kind,mint,token_amount,quote_value_usd,fee_usd,block_time")
+    .eq("wallet_id", walletId)
+    .in("kind", ["buy", "sell"])
+    .order("block_time", { ascending: true })
+    .limit(20000);
+
+  if (error) throw new Error(`Could not load wallet trades: ${error.message}`);
+
+  const trades: AccountingTrade[] = (rows ?? []).map((row) => ({
+    signature: row.signature,
+    kind: row.kind as "buy" | "sell",
+    mint: row.mint,
+    tokenAmount: Number(row.token_amount),
+    valueUsd: row.quote_value_usd === null ? null : Number(row.quote_value_usd),
+    feeUsd: row.fee_usd === null ? null : Number(row.fee_usd),
+    time: new Date(row.block_time).getTime(),
+  }));
+
+  const fifo = calculateFifo(trades);
+  const scored = scoreTrader({
+    ...fifo,
+    coverageRatio: historyComplete ? fifo.coverageRatio : 0,
+  });
+
+  const { error: deletePositionsError } = await db
+    .from("trading_positions").delete().eq("wallet_id", walletId);
+  if (deletePositionsError) throw new Error(deletePositionsError.message);
+
+  const positions = fifo.positions.filter((position) => position.quantity > 1e-10);
+  if (positions.length) {
+    const { error: positionError } = await db.from("trading_positions").insert(
+      positions.map((position) => ({
+        wallet_id: walletId,
+        mint: position.mint,
+        quantity: position.quantity,
+        known_cost_basis_usd: position.knownCostBasisUsd,
+        unknown_basis_quantity: position.unknownBasisQuantity,
+        realized_pnl_usd: position.realizedPnlUsd,
+      })),
+    );
+    if (positionError) throw new Error(positionError.message);
+  }
+
+  const { error: deleteLotsError } = await db
+    .from("position_lots").delete().eq("wallet_id", walletId);
+  if (deleteLotsError) throw new Error(deleteLotsError.message);
+
+  if (fifo.openLots.length) {
+    const { error: lotError } = await db.from("position_lots").insert(
+      fifo.openLots.map((lot) => ({
+        wallet_id: walletId,
+        mint: lot.mint,
+        source_signature: lot.signature,
+        acquired_at: new Date(lot.acquiredAt).toISOString(),
+        remaining_quantity: lot.remainingQty,
+        unit_cost_usd: lot.unitCostUsd,
+      })),
+    );
+    if (lotError) throw new Error(lotError.message);
+  }
+
+  const metrics = {
+    wallet_id: walletId,
+    realized_pnl_usd: fifo.realizedPnlUsd,
+    realized_cost_basis_usd: fifo.realizedCostBasisUsd,
+    gross_profit_usd: fifo.grossProfitUsd,
+    gross_loss_usd: fifo.grossLossUsd,
+    profit_factor: fifo.profitFactor,
+    closed_trades: fifo.closedTrades,
+    wins: fifo.wins,
+    win_rate: fifo.winRate,
+    max_drawdown_pct: fifo.maxDrawdownPct,
+    coverage_ratio: historyComplete ? fifo.coverageRatio : 0,
+    eligible_trades: fifo.eligibleTrades,
+    fully_priced_trades: fifo.fullyPricedTrades,
+    unmatched_sale_quantity: fifo.unmatchedSaleQuantity,
+    unknown_basis_sold_quantity: fifo.unknownBasisSoldQuantity,
+    history_complete: historyComplete,
+    reputation_score: scored.score,
+    confidence_score: scored.confidence,
+    score_version: scored.modelVersion,
+    score_reason: scored.reason,
+    updated_at: new Date().toISOString(),
+  };
+
+  const { error: metricsError } = await db
+    .from("trader_metrics")
+    .upsert(metrics, { onConflict: "wallet_id" });
+  if (metricsError) throw new Error(metricsError.message);
+
+  const { error: snapshotError } = await db.from("reputation_snapshots").insert({
+    wallet_id: walletId,
+    score: scored.score,
+    confidence: scored.confidence,
+    model_version: scored.modelVersion,
+    metrics: {
+      realizedPnlUsd: fifo.realizedPnlUsd,
+      closedTrades: fifo.closedTrades,
+      coverageRatio: metrics.coverage_ratio,
+      winRate: fifo.winRate,
+      maxDrawdownPct: fifo.maxDrawdownPct,
+      eligible: scored.eligible,
+      reason: scored.reason,
+    },
+  });
+  if (snapshotError) throw new Error(snapshotError.message);
+
+  return { trades: trades.length, positions: positions.length, reputationEligible: scored.eligible };
+}
+
+export async function syncWalletPage(walletId: string) {
+  const db = getAdminSupabase();
+  const { data: wallet, error: walletError } = await db
+    .from("tracked_wallets")
+    .select("id,address,sync_cursor")
+    .eq("id", walletId)
+    .single();
+
+  if (walletError || !wallet) throw new Error(walletError?.message ?? "Tracked wallet not found.");
+  const tracked = wallet as TrackedWallet;
+  if (!isSolanaAddress(tracked.address)) throw new Error("Stored wallet address is invalid.");
+
+  const page = await fetchWalletHistory(tracked.address, tracked.sync_cursor);
+  const transactionRows = page.data.flatMap((tx) => {
+    const signature = signatureOf(tx);
+    if (!signature) return [];
+    const blockTime = numeric(tx.blockTime);
+    return [{
+      wallet_id: walletId,
+      signature,
+      slot: numeric(tx.slot),
+      block_time: blockTime ? new Date(blockTime * 1000).toISOString() : null,
+      succeeded: tx.meta?.err == null,
+      fee_lamports: numeric(tx.meta?.fee),
+      indexed_at: new Date().toISOString(),
+    }];
+  });
+
+  let tradeCount = 0;
+  if (transactionRows.length) {
+    const { data: savedTransactions, error: transactionError } = await db
+      .from("transactions")
+      .upsert(transactionRows, { onConflict: "wallet_id,signature" })
+      .select("id,signature");
+
+    if (transactionError) throw new Error(`Could not persist transaction history: ${transactionError.message}`);
+    const transactionIds = new Map((savedTransactions ?? []).map((row) => [row.signature, row.id]));
+
+    const parsedRows = [];
+    for (const tx of page.data) {
+      const signature = signatureOf(tx);
+      if (!signature || !transactionIds.has(signature)) continue;
+
+      let parsed: ReturnType<typeof parseWalletTx>;
+      try {
+        parsed = parseWalletTx(tx, tracked.address);
+      } catch {
+        continue;
+      }
+      if (!parsed) continue;
+
+      const blockTime = Math.floor(
+        (numeric(parsed.time) ?? (numeric(tx.blockTime) ? numeric(tx.blockTime)! * 1000 : 0)) / 1000,
+      );
+      if (!blockTime) continue;
+
+      const kind = String(parsed.type).toLowerCase();
+      if (!["buy", "sell", "swap", "transfer_in", "transfer_out"].includes(kind)) continue;
+      const amount = numeric(parsed.tokenAmount);
+      const quoteAmount = numeric(parsed.quoteAmount);
+      const mint = typeof parsed.mint === "string" ? parsed.mint : "";
+      if (!amount || amount <= 0 || !isSolanaAddress(mint)) continue;
+
+      const quoteAsset = typeof parsed.quote === "string" ? parsed.quote.toUpperCase() : "";
+      const valueUsd = quoteAsset && quoteAmount !== null
+        ? await quoteValueUsd(quoteAsset, quoteAmount, blockTime)
+        : null;
+      const feeSol = numeric(parsed.fee) ?? 0;
+      const feeUsd = await feeValueUsd(feeSol, blockTime);
+
+      parsedRows.push({
+        wallet_id: walletId,
+        transaction_id: transactionIds.get(signature),
+        signature,
+        kind,
+        mint,
+        token_amount: amount,
+        quote_asset: quoteAsset || null,
+        quote_amount: quoteAmount,
+        quote_value_usd: valueUsd,
+        fee_sol: feeSol,
+        fee_usd: feeUsd,
+        block_time: new Date(blockTime * 1000).toISOString(),
+        pnl_eligible: kind === "buy" || kind === "sell",
+        classification_source: "blixtrade/solana-wallet-tracker",
+      });
+    }
+
+    if (parsedRows.length) {
+      const { error: swapsError } = await db
+        .from("swaps")
+        .upsert(parsedRows, { onConflict: "wallet_id,signature" });
+      if (swapsError) throw new Error(`Could not persist normalized wallet activity: ${swapsError.message}`);
+      tradeCount = parsedRows.filter((row) => row.kind === "buy" || row.kind === "sell").length;
+    }
+  }
+
+  const historyComplete = page.paginationToken === null;
+  const { error: walletUpdateError } = await db
+    .from("tracked_wallets")
+    .update({
+      sync_cursor: page.paginationToken,
+      sync_status: historyComplete ? "synced" : "partial",
+      last_synced_at: new Date().toISOString(),
+      last_error: null,
+      indexed_transactions: transactionRows.length,
+      history_complete: historyComplete,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", walletId);
+
+  if (walletUpdateError) throw new Error(walletUpdateError.message);
+
+  const accounting = await rebuildWalletAccounting(walletId, historyComplete);
+  return {
+    walletId,
+    transactions: transactionRows.length,
+    trades: tradeCount,
+    moreHistory: !historyComplete,
+    accounting,
+  };
+}
