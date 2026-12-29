@@ -325,12 +325,190 @@ async function backfill() {
   await audit();
 }
 
+
+function tokenSideBalances(entries, owner, mint) {
+  if (!Array.isArray(entries)) return null;
+  let raw = 0n;
+  let decimals = null;
+  let found = false;
+  for (const entry of entries) {
+    if (entry?.mint !== mint || entry?.owner !== owner) continue;
+    const amount = entry?.uiTokenAmount?.amount;
+    const scale = Number(entry?.uiTokenAmount?.decimals);
+    if (!/^\d+$/.test(String(amount ?? "")) || !Number.isInteger(scale) || scale < 0 || scale > 18) {
+      return null;
+    }
+    if (decimals !== null && decimals !== scale) return null;
+    decimals = scale;
+    raw += BigInt(amount);
+    found = true;
+  }
+  return { raw, decimals, found };
+}
+
+function decimalToRaw(value, decimals) {
+  const match = /^(-?)(\d+)(?:\.(\d*))?$/.exec(String(value));
+  if (!match) return null;
+  const fraction = match[3] ?? "";
+  if (fraction.length > decimals && /[1-9]/.test(fraction.slice(decimals))) return null;
+  const scale = 10n ** BigInt(decimals);
+  const fractionRaw = BigInt(fraction.slice(0, decimals).padEnd(decimals, "0") || "0");
+  const raw = BigInt(match[2]) * scale + fractionRaw;
+  return match[1] === "-" ? -raw : raw;
+}
+
+async function fetchHeliusTransaction(signature, apiKey) {
+  const response = await fetch("https://mainnet.helius-rpc.com/?api-key=" + encodeURIComponent(apiKey), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "trader-arena-chain-audit",
+      method: "getTransaction",
+      params: [signature, {
+        encoding: "jsonParsed",
+        commitment: "confirmed",
+        maxSupportedTransactionVersion: 0,
+      }],
+    }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!response.ok) throw new Error("Helius getTransaction returned HTTP " + response.status);
+  const payload = await response.json();
+  if (payload.error) throw new Error(payload.error.message ?? "Helius transaction request failed");
+  return payload.result ?? null;
+}
+
+async function verifyChain() {
+  const db = dbClient();
+  const apiKey = process.env.HELIUS_API_KEY;
+  if (!apiKey) stop("Set HELIUS_API_KEY before running the independent chain audit.");
+  const limitArg = process.argv.slice(3).find((item) => item.startsWith("--limit="));
+  const limit = Math.max(1, Math.min(200, Number(limitArg?.split("=")[1] ?? 50)));
+  const [walletRows, eventResult] = await Promise.all([
+    rows(db, "tracked_wallets", "id,address"),
+    db.from("swaps").select("wallet_id,signature,kind,mint,token_amount,block_time")
+      .in("kind", ["buy", "sell", "transfer_in", "transfer_out"])
+      .order("block_time", { ascending: false }).limit(limit),
+  ]);
+  checked("Read normalized events for chain audit", eventResult);
+  const events = eventResult.data ?? [];
+  const walletById = new Map(walletRows.values.map((wallet) => [wallet.id, wallet.address]));
+  const signatures = [...new Set(events.map((event) => event.signature))];
+  const storedTransactions = signatures.length
+    ? checked("Read stored transaction fees", await db.from("transactions")
+        .select("wallet_id,signature,fee_lamports").in("signature", signatures)).data ?? []
+    : [];
+  const feeByKey = new Map(storedTransactions.map((row) => [row.wallet_id + ":" + row.signature, row.fee_lamports]));
+  const results = [];
+
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index];
+    const owner = walletById.get(event.wallet_id);
+    if (!owner) {
+      results.push({ signature: event.signature, status: "inconclusive", reason: "Tracked wallet address is missing." });
+      continue;
+    }
+    try {
+      const transaction = await fetchHeliusTransaction(event.signature, apiKey);
+      if (!transaction?.meta) {
+        results.push({
+          walletAddress: owner, signature: event.signature, status: "inconclusive",
+          reason: "Helius did not return transaction metadata.",
+          solscanUrl: explorer(event.signature),
+        });
+        continue;
+      }
+
+      const pre = tokenSideBalances(transaction.meta.preTokenBalances, owner, event.mint);
+      const post = tokenSideBalances(transaction.meta.postTokenBalances, owner, event.mint);
+      const scale = post?.decimals ?? pre?.decimals;
+      let amountMatch = false;
+      let amountReason = "Wallet token balance delta is unavailable from Helius metadata.";
+      if (scale !== null && scale !== undefined && (pre?.found || post?.found)) {
+        const before = pre?.raw ?? 0n;
+        const after = post?.raw ?? 0n;
+        const delta = after - before;
+        const parsed = decimalToRaw(event.token_amount, scale);
+        const absoluteDelta = delta < 0n ? -delta : delta;
+        const absoluteParsed = parsed === null ? null : (parsed < 0n ? -parsed : parsed);
+        const expectedPositive = event.kind === "buy" || event.kind === "transfer_in";
+        const signMatch = delta !== 0n && (expectedPositive ? delta > 0n : delta < 0n);
+        amountMatch = absoluteParsed !== null && absoluteDelta >= absoluteParsed - 1n &&
+          absoluteDelta <= absoluteParsed + 1n && signMatch;
+        amountReason = amountMatch
+          ? "Parsed token amount and direction match the raw wallet balance delta within one base unit."
+          : "Parsed " + event.token_amount + " " + event.mint + "; Helius owner balance delta is " +
+            delta.toString() + " raw units at " + scale + " decimals.";
+      }
+
+      const rawFee = transaction.meta.fee === undefined || transaction.meta.fee === null
+        ? null : String(transaction.meta.fee);
+      const storedFee = feeByKey.get(event.wallet_id + ":" + event.signature);
+      const feeMatch = rawFee !== null && storedFee !== null && storedFee !== undefined &&
+        /^\d+$/.test(String(storedFee)) && BigInt(rawFee) === BigInt(String(storedFee));
+      let status = "inconclusive";
+      if (amountMatch && feeMatch) status = "match";
+      else if (scale !== null && scale !== undefined && (pre?.found || post?.found)) {
+        status = !amountMatch && !feeMatch ? "amount_and_fee_mismatch"
+          : !amountMatch ? "amount_mismatch" : "fee_mismatch";
+      }
+      results.push({
+        walletAddress: owner,
+        kind: event.kind,
+        mint: event.mint,
+        parsedTokenAmount: event.token_amount,
+        heliusTokenDeltaRaw: scale === null || scale === undefined ? null
+          : ((post?.raw ?? 0n) - (pre?.raw ?? 0n)).toString(),
+        tokenDecimals: scale ?? null,
+        storedFeeLamports: storedFee ?? null,
+        heliusFeeLamports: rawFee,
+        amountMatch,
+        feeMatch,
+        status,
+        reason: amountReason,
+        signature: event.signature,
+        solscanUrl: explorer(event.signature),
+      });
+    } catch (error) {
+      results.push({
+        walletAddress: owner,
+        signature: event.signature,
+        status: "inconclusive",
+        reason: error instanceof Error ? error.message : String(error),
+        solscanUrl: explorer(event.signature),
+      });
+    }
+    if (index + 1 < events.length) await new Promise((resolvePromise) => setTimeout(resolvePromise, 120));
+  }
+
+  const summary = {
+    generatedAt: new Date().toISOString(),
+    provider: "Helius getTransaction JSON-RPC",
+    sampleSize: events.length,
+    matched: results.filter((result) => result.status === "match").length,
+    mismatched: results.filter((result) => result.status.includes("mismatch")).length,
+    inconclusive: results.filter((result) => result.status === "inconclusive").length,
+    scope: "Raw wallet-owned token balance deltas and network fee only; USD execution price/PnL still requires separate price and FIFO checks.",
+    solscanVerification: "Solscan links are supplied for manual explorer review; no Solscan API response is claimed.",
+    results,
+  };
+  await mkdir(resolve("reports"), { recursive: true });
+  await writeFile(resolve("reports/chain-reconciliation.json"), JSON.stringify(summary, null, 2) + "\n");
+  console.log(JSON.stringify(summary, null, 2));
+  if (summary.mismatched > 0 || summary.inconclusive > 0 || summary.sampleSize === 0) {
+    process.exitCode = 1;
+  }
+}
+
 async function main() {
   const command = process.argv[2];
   if (command === "verify") return verify();
   if (command === "audit") return audit();
+  if (command === "verify-chain") return verifyChain();
   if (command === "backfill") return backfill();
-  console.log("Commands: verify | audit | backfill [--dry-run] [--max-rounds=N] | backfill --full");
+  console.log("Commands: verify | audit | verify-chain [--limit=N] | backfill [--dry-run] [--max-rounds=N] | backfill --full");
 }
 main().catch((error) => {
   console.error(error instanceof Error ? error.message : String(error));
