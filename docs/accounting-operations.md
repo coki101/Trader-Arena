@@ -1,6 +1,6 @@
 # Accounting operations and release gates
 
-This runbook applies and verifies migrations 007/008, backfills tracked wallets, and creates data-quality and Solscan evidence reports.
+This runbook applies and verifies migrations 007, 008 and 009, backfills tracked wallets, and creates data-quality and Solscan evidence reports.
 
 ## Credentials
 
@@ -12,7 +12,7 @@ SUPABASE_DB_URL is the Supabase Postgres direct connection string from the proje
 
 Run `npm run db:push`. This runs Supabase CLI v3 against the explicit SUPABASE_DB_URL, applies all pending repository migrations (not only 007/008), then runs supabase/verification/accounting-readiness.sql with psql. Review the target URL before applying to production.
 
-Run `npm run db:verify` to verify without applying migrations. The SQL checks migration history versions 202612290007 and 202612290008, expected tables/columns, the four-argument RPC, row-level security and role privileges.
+Run `npm run db:verify` to verify without applying migrations. The SQL checks migration history versions 202612290007, 202612290008 and 202612290009, expected tables/columns, the four-argument RPC, row-level security and role privileges.
 
 Run `npm run accounting:verify` for service-role API probes and a no-op call of the new RPC using a random wallet UUID and empty arrays.
 
@@ -24,13 +24,13 @@ Preview jobs first: `npm run accounting:backfill -- --dry-run`.
 
 Run incremental refresh plus accounting rebuild: `npm run accounting:backfill`.
 
-Run full historical Helius replay: `npm run accounting:full-backfill`. Full mode is explicit, refuses to run while active jobs exist, resets wallet cursors and re-fetches history; it does not delete existing transaction or swap rows. This can consume provider quota and take a long time. Do not start it without reviewing the target project and Helius limits.
+After applying migration 009, run full historical Helius replay once: `npm run accounting:full-backfill`. This is required because pre-existing transactions are marked pending until the parser reprocesses their full history. Full mode is explicit, refuses to run while active jobs exist, resets wallet cursors and re-fetches history; it does not delete existing transaction or swap rows. This can consume provider quota and take a long time. Do not start it without reviewing the target project and Helius limits.
 
 The CLI queues one wallet job per tracked wallet and calls the existing authenticated worker until no jobs remain or --max-rounds=N is reached. The worker ingests one Helius history page per request. Failed/pending jobs prevent a success exit and must be investigated before rerunning.
 
 ## Data-quality audit and Solscan evidence
 
-Run `npm run accounting:audit`. It writes reports/accounting-audit.json and reports/solscan-reconciliation.csv. It counts unsupported swap records, buys/sells without USD quote or USD fee, open positions without market price, positions with unknown basis, and wallets with missing/incomplete reconciliation.
+Run `npm run accounting:audit`. It writes reports/accounting-audit.json and reports/solscan-reconciliation.csv. It counts unsupported swap records, successful transactions not normalized, buys/sells without USD quote or USD fee, open positions without market price, positions with unknown basis, and wallets with missing/incomplete reconciliation.
 
 The CSV contains Solscan links for normalized buys/sells and FIFO matches. These links are evidence for manual inspection; the script does not claim an automated Solscan API validation. Compare token mints, raw token amounts, quote transfers, network fees and timestamps against on-chain transaction details. Independently recompute entry cost, exit proceeds and realized PnL on representative trades. Keep any mismatches or parser-unsupported transactions excluded from rankings.
 
@@ -40,4 +40,4 @@ Run `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`. GitHub
 
 ## Acceptance
 
-Prompt 03 is not production-verified until migrations 007/008 are applied and independently verified; the backfill drains the queue with no failed/pending jobs; the accounting audit has no unacknowledged gaps for rankable wallets; the Solscan evidence has been manually sampled and matched against on-chain amounts/fees; and TypeScript, ESLint, tests and build pass on a run with executed steps.
+Prompt 03 is not production-verified until migrations 007/008/009 are applied and independently verified; the backfill drains the queue with no failed/pending jobs; the accounting audit has no unacknowledged gaps for rankable wallets; the Solscan evidence has been manually sampled and matched against on-chain amounts/fees; and TypeScript, ESLint, tests and build pass on a run with executed steps.
