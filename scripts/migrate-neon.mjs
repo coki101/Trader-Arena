@@ -68,18 +68,21 @@ if (!connectionString) {
       }
     }
 
+    const appliedAfterRows = await client.query("select version from public.schema_migrations");
+    const appliedAfter = new Set(appliedAfterRows.rows.map((row) => row.version));
+    const pendingAfter = files.filter((file) => !appliedAfter.has(file.split("_")[0]));
     const required = await client.query(requiredSql);
     const checks = required.rows[0] ?? {};
     const missingObjects = Object.entries(checks)
       .filter(([, present]) => present !== true)
       .map(([name]) => name);
-    const ready = pending.length === 0 && missingObjects.length === 0;
+    const ready = pendingAfter.length === 0 && missingObjects.length === 0;
 
     console.log(JSON.stringify({
       database: new URL(connectionString).host,
       mode: verifyOnly ? "verify-only" : "apply-and-verify",
       appliedNow: verifyOnly ? [] : pending.map((file) => basename(file)),
-      migrationsPending: verifyOnly ? pending.map((file) => basename(file)) : [],
+      migrationsPending: pendingAfter.map((file) => basename(file)),
       checks,
       missingObjects,
       ready,
