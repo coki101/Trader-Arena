@@ -250,6 +250,12 @@ export async function syncWalletPage(walletId: string) {
   }
 
   const historyComplete = page.paginationToken === null;
+  const { count: totalTransactions, error: countError } = await db
+    .from("transactions")
+    .select("id", { count: "exact", head: true })
+    .eq("wallet_id", walletId);
+  if (countError) throw new Error(`Could not count indexed transactions: ${countError.message}`);
+
   const { error: walletUpdateError } = await db
     .from("tracked_wallets")
     .update({
@@ -257,7 +263,7 @@ export async function syncWalletPage(walletId: string) {
       sync_status: historyComplete ? "synced" : "partial",
       last_synced_at: new Date().toISOString(),
       last_error: null,
-      indexed_transactions: (Number(tracked.indexed_transactions) || 0) + transactionRows.length,
+      indexed_transactions: totalTransactions ?? Number(tracked.indexed_transactions) ?? 0,
       history_complete: historyComplete,
       updated_at: new Date().toISOString(),
     })
