@@ -11,7 +11,13 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:push": "node scripts/apply-accounting-migrations.mjs",
+    "db:verify": "node scripts/apply-accounting-migrations.mjs --verify-only",
+    "accounting:verify": "node scripts/accounting-ops.mjs verify",
+    "accounting:audit": "node scripts/accounting-ops.mjs audit",
+    "accounting:backfill": "node scripts/accounting-ops.mjs backfill",
+    "accounting:full-backfill": "node scripts/accounting-ops.mjs backfill --full"
   },
   "dependencies": {
     "@blixtrade/solana-wallet-tracker": "github:blixtrade/solana-wallet-tracker#6b3b2955623b9b09f3c99890d4cf87941c7c6d94",

@@ -67,3 +67,8 @@ Configure `CRON_SECRET` and deploy the scheduled route described in `vercel.json
 ## Verification limits
 
 A successful local run requires real Supabase and Helius credentials. Do not treat the health endpoint's environment-variable presence checks as proof that remote services are reachable. Confirm a real wallet history request and inspect the persisted transactions before considering ingestion operational.
+
+
+## Accounting operations
+
+See [accounting-operations.md](accounting-operations.md) for the migration deployment, wallet backfill, Solscan evidence export, and data-quality verification runbook.

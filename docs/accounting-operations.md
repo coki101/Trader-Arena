@@ -1,0 +1,43 @@
+# Accounting operations and release gates
+
+This runbook applies and verifies migrations 007/008, backfills tracked wallets, and creates data-quality and Solscan evidence reports.
+
+## Credentials
+
+Copy .env.example to .env.local and set NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, HELIUS_API_KEY, BIRDEYE_API_KEY, CRON_SECRET, SUPABASE_DB_URL, and TRADER_ARENA_BASE_URL. Keep the service-role key and Postgres URL server-side; never commit .env.local.
+
+SUPABASE_DB_URL is the Supabase Postgres connection string. TRADER_ARENA_BASE_URL must point to a running/deployed version with the /api/jobs/sync worker and CRON_SECRET active.
+
+## Apply and verify migrations
+
+Run `npm run db:push`. This runs Supabase CLI v3 against the explicit SUPABASE_DB_URL, applies all pending repository migrations (not only 007/008), then runs supabase/verification/accounting-readiness.sql with psql. Review the target URL before applying to production.
+
+Run `npm run db:verify` to verify without applying migrations. The SQL checks migration history versions 202612290007 and 202612290008, expected tables/columns, the four-argument RPC, row-level security and role privileges.
+
+Run `npm run accounting:verify` for service-role API probes and a no-op call of the new RPC using a random wallet UUID and empty arrays.
+
+Requires Node.js 22+, network access, and PostgreSQL psql on PATH.
+
+## Backfill wallets
+
+Preview jobs first: `npm run accounting:backfill -- --dry-run`.
+
+Run incremental refresh plus accounting rebuild: `npm run accounting:backfill`.
+
+Run full historical Helius replay: `npm run accounting:full-backfill`. Full mode is explicit, refuses to run while active jobs exist, resets wallet cursors and re-fetches history; it does not delete existing transaction or swap rows. This can consume provider quota and take a long time. Do not start it without reviewing the target project and Helius limits.
+
+The CLI queues one wallet job per tracked wallet and calls the existing authenticated worker until no jobs remain or --max-rounds=N is reached. The worker ingests one Helius history page per request. Failed/pending jobs prevent a success exit and must be investigated before rerunning.
+
+## Data-quality audit and Solscan evidence
+
+Run `npm run accounting:audit`. It writes reports/accounting-audit.json and reports/solscan-reconciliation.csv. It counts unsupported swap records, buys/sells without USD quote or USD fee, open positions without market price, positions with unknown basis, and wallets with missing/incomplete reconciliation.
+
+The CSV contains Solscan links for normalized buys/sells and FIFO matches. These links are evidence for manual inspection; the script does not claim an automated Solscan API validation. Compare token mints, raw token amounts, quote transfers, network fees and timestamps against on-chain transaction details. Independently recompute entry cost, exit proceeds and realized PnL on representative trades. Keep any mismatches or parser-unsupported transactions excluded from rankings.
+
+## TypeScript, lint and tests
+
+Run `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build`. GitHub Actions runs those four checks and can be manually dispatched. A failed Actions job with runner_id=0 and no steps is a runner allocation failure and provides no result for TypeScript or ESLint.
+
+## Acceptance
+
+Prompt 03 is not production-verified until migrations 007/008 are applied and independently verified; the backfill drains the queue with no failed/pending jobs; the accounting audit has no unacknowledged gaps for rankable wallets; the Solscan evidence has been manually sampled and matched against on-chain amounts/fees; and TypeScript, ESLint, tests and build pass on a run with executed steps.
