@@ -216,6 +216,7 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
   const warnings = [
     ...(accountingHistoryComplete ? [] : ["Indexed history or normalized accounting coverage is incomplete."]),
     ...((unsupportedSwapCount ?? 0) > 0 ? [`Unsupported swap events: ${unsupportedSwapCount}.`] : []),
+    ...((unparsedTransactionCount ?? 0) > 0 ? [`Successful transactions not normalized: ${unparsedTransactionCount}.`] : []),
     ...(decimalCompare(fifo.unmatchedSaleQuantity, "0") > 0 ? [`Unmatched sale quantity: ${fifo.unmatchedSaleQuantity}.`] : []),
     ...(decimalCompare(fifo.unknownBasisSoldQuantity, "0") > 0 ? [`Sold quantity with unknown basis: ${fifo.unknownBasisSoldQuantity}.`] : []),
     ...(decimalCompare(fifo.unmatchedTransferOutQuantity, "0") > 0 ? [`Unmatched transfer-out quantity: ${fifo.unmatchedTransferOutQuantity}.`] : []),
