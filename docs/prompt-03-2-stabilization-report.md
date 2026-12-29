@@ -1,104 +1,169 @@
 # Prompt 03.2 — Codebase stabilization report
 
-**Status: PARTIALLY COMPLETED**
+**Overall status: PARTIALLY COMPLETED**  
+**Decision: DO NOT MERGE / DO NOT ADVANCE TO Prompt 04 YET.**
 
-This report covers the visible scope supplied for Prompt 03.2. The pasted instruction ended partway through section 2, so requirements that were not present in the received text have not been inferred.
+The complete Prompt 03.2 instruction was received and reviewed. Work was made directly on the most advanced existing branch, feat/accounting-ops-verification, rather than creating a parallel branch from stale main.
 
-## Repository baseline
+## Repository and GitHub state
 
-- Repository: `coki101/Trader-Arena`
-- Default branch: `main`
-- `main` head at audit start: `5bfa2c04989dfa61bb85f0e65c52f414b0e6090e`
-- Neon implementation: `feat/accounting-ops-verification`
-- PR: [#1 — Replace Supabase with Neon PostgreSQL and server-verified SIWS](https://github.com/coki101/Trader-Arena/pull/1)
-- PR #1 remains open and unmerged.
-- The Neon branch contains no Supabase runtime client or old `src/lib/supabase` directory. The only remaining Supabase-related code path is the explicit one-time public-schema import script, `scripts/import-supabase-data-to-neon.sh`.
-- `main` still contains the Supabase dependency and migration tree. Do not deploy `main` as the Neon application until PR #1 is reviewed and merged.
+- Repository: coki101/Trader-Arena
+- Default branch: main
+- main head at audit: 5bfa2c04989dfa61bb85f0e65c52f414b0e6090e
+- Work branch: feat/accounting-ops-verification
+- PR: #1 — https://github.com/coki101/Trader-Arena/pull/1
+- PR #1 remains OPEN and UNMERGED.
+- At initial comparison, work branch was 142 commits ahead and 0 behind main.
+- Current change set is published to the work branch; main was not modified.
 
-## Defects addressed
+## Architecture
 
-### 1. Market-price failure no longer erases valid stored prices
+### Database
 
-Previously, a missing DEX Screener response set `current_price_usd`, `current_price_source`, `current_price_observed_at` and `unrealized_pnl_usd` to NULL. A temporary provider error could therefore erase the last valid mark.
+Neon PostgreSQL is the target runtime database in the work branch. Runtime SQL uses the centralized server-only module src/lib/db/neon.ts, with pooled DATABASE_URL; migrations use direct DATABASE_URL_UNPOOLED.
 
-The valuation path now leaves the last successful position mark untouched when no new price is returned. The current snapshot is marked partial/unavailable; the old successful capture time is retained so the API can identify the old valuation as stale.
+The application branch contains:
+- db/migrations/0001_neon_baseline.sql
+- db/migrations/0002_accounting_replay_index.sql
+- scripts/migrate-neon.mjs
+- scripts/accounting-ops.mjs
 
-### 2. Valuation writes are batched and atomic
+These files and scripts are committed but **have not been applied or verified against the live Neon project**.
 
-Previously, each priced position could cause separate writes for its position mark, token metadata and token-price history.
+### Supabase
 
-These writes are now batched with JSON recordsets and committed with the portfolio snapshot in one Neon transaction. A successful valuation uses a fixed number of SQL round-trips rather than growing with the number of open positions.
+No Supabase runtime client or Supabase database dependency remains in the reviewed Neon branch. The only Supabase-related utility retained is scripts/import-supabase-data-to-neon.sh, which is a one-time historical public-schema data importer. Its preflight now refuses to run if any public application table other than the schema migration ledger contains data.
 
-### 3. FIFO lot consumption avoids repeated array shifts
+The default main branch still contains the previous Supabase implementation until PR #1 is merged. Do not deploy the Neon application from main yet.
 
-The FIFO implementation previously used `Array.shift()` to remove consumed lots. Repeated shifts reindex the remaining array and can create quadratic behaviour on wallets with many small lots.
+### Authentication
 
-The engine now keeps an advancing read cursor per mint over the append-only lot array. FIFO order is unchanged, and consumed lots are skipped without shifting the remaining array.
+Neon is not treated as an identity provider. The branch implements server-side SIWS challenge issuance, Ed25519 signature verification, nonce consumption and opaque HttpOnly sessions whose SHA-256 token hashes are persisted in Neon.
 
-A regression test now replays 1,200 buy lots and 1,200 corresponding sales.
+Source paths inspected: /api/auth/challenge, /api/auth/verify, /api/auth/session, /api/auth/signout, src/modules/auth/wallet-auth.ts, src/components/providers/auth-provider.tsx.
 
-### 4. Replay uses one bounded indexed query
+Authentication behavior is not declared fully verified: login, wallet linking, session expiry, logout and cross-user authorization still require executed integration/end-to-end tests.
 
-The wallet accounting rebuild previously issued up to 50 sequential `LIMIT/OFFSET` queries to load the replay events.
+## Errors corrected and code changes
 
-It now performs one deterministic bounded query for up to 50,001 rows. The extra row distinguishes a history at the 50,000-event limit from a history that exceeds it. Histories above the safety cap remain marked incomplete and cannot become reputation-eligible.
+### Accounting and valuation
 
-Added migration `0002_accounting_replay_index.sql` with the composite index:
-`(wallet_id, block_time, signature, leg_index)`.
+1. A partial price response could expose the sum of only priced assets as the portfolio total. Totals and unrealized PnL are now exposed only for complete valuations. Partial/unavailable attempts preserve a prior complete total with its original capture timestamp; otherwise totals stay null.
+2. Missing DEX Screener prices no longer clear the last valid position mark.
+3. Valuation writes for position marks, token metadata, token-price observations and the portfolio snapshot remain batched inside one Neon transaction.
+4. FIFO lot consumption uses per-mint cursors rather than repeated Array.shift().
+5. FIFO no longer calls a realized-PnL-only curve portfolio drawdown. It reports drawdown as unavailable until a complete equity/capital-flow series exists.
+6. Reputation model version is now 2026-12-29-v3; it withholds score/eligibility if portfolio-equity drawdown is unavailable.
 
-### 5. Reputation fails closed during accounting rebuild
+### Solana parsing and precision
 
-A previously eligible reputation score could remain visible if accounting positions were updated but a later metrics/reconciliation step failed.
+The pinned Blixtrade parser exposes tokenAmount and quoteAmount as JavaScript number and internally calculates token balance deltas via Number(...). The ingestion adapter now uses the parser only to classify candidate event type/mint/quote, then reconstructs supported token and quote amounts from Helius raw integer token-balance amounts and decimals, plus integer lamport balances/fees for SOL quotes.
 
-The rebuild now withdraws the existing wallet score before replacing accounting inputs. The final metrics upsert, reconciliation record and reputation snapshot are written in one Neon transaction. If a later stage fails, the old score is not left rankable.
+Raw balance inconsistencies fail closed. Transactions that change more than one non-quote token mint remain unsupported; full instruction-level decomposition of all multi-leg routes and same-mint multi-operation transactions is not implemented. Cross-wallet acquisition-basis transfer remains unsupported.
 
-## Files changed in this Prompt 03.2 pass
+### Database and operations
 
-- `src/modules/accounting/valuation.ts`
-- `src/modules/accounting/fifo.ts`
-- `src/modules/ingestion/sync-wallet.ts`
-- `db/migrations/0002_accounting_replay_index.sql`
-- `tests/fifo.test.ts`
-- `tests/valuation.test.ts`
-- `docs/accounting-operations.md`
-- `docs/database-schema.md`
-- `docs/accounting-limitations.md`
-- `docs/prompt-03-2-stabilization-report.md`
+- Replay uses one deterministic bounded read of up to 50,001 rows, with 50,000 as the replay ceiling and the additional row as a truncation sentinel.
+- Migration script verify mode no longer creates the schema_migrations table merely by checking; verify-only behavior is read-only apart from advisory-lock acquisition/release.
+- Legacy import preflight checks all public application tables for existing data, instead of checking only profiles and tracked wallets.
+- CI no longer cancels an in-progress run solely because another run for the same ref starts. This reduces cancellation risk but does not explain or fix the observed runner-allocation failure.
 
-## Code quality and obsolete implementation review
+## Files modified/added in this stabilization update
 
-- Neon branch: no Supabase runtime import paths or Supabase client dependency found.
-- The explicit legacy import script remains because it is a migration tool, not an application runtime dependency.
-- No further source modules were deleted merely because they appeared unused; functionality and call sites must be confirmed before removing code.
-- The repository currently has no `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` or `pnpm-lock.yaml`. The current CI uses `npm install`, so transitive dependency resolution is not locked. A genuine lockfile should be generated by npm in a dependency-enabled environment and committed; it should not be fabricated manually.
+- src/modules/accounting/valuation.ts
+- tests/valuation.test.ts
+- src/modules/accounting/fifo.ts
+- tests/fifo.test.ts
+- src/modules/reputation/score.ts
+- tests/reputation.test.ts
+- src/modules/ingestion/sync-wallet.ts
+- src/modules/ingestion/balance-deltas.ts (new)
+- tests/balance-deltas.test.ts (new)
+- scripts/migrate-neon.mjs
+- .github/workflows/ci.yml
+- scripts/import-supabase-data-to-neon.sh
+- docs/accounting-limitations.md
+- docs/accounting-methodology.md
+- docs/data-ingestion.md
+- docs/codebase-audit.md (new)
+- docs/code-cleanup-report.md (new)
+- docs/prompt-03-2-stabilization-report.md
 
-## Tests and CI
+## Code deleted
 
-| Check | Result | Notes |
+The Neon branch removes the Supabase runtime clients:
+- src/lib/supabase/admin.ts
+- src/lib/supabase/browser.ts
+
+It also removes the old supabase/migrations/202612290001_initial_schema.sql through supabase/migrations/202612290008_decimal_fifo_realized_matches.sql from the proposed application branch, replacing them with a consolidated Neon baseline plus the replay index migration. The old files remain in Git history and the current main branch until review/merge.
+
+No other source file was deleted during this stabilization pass without a dependency-aware unused-code scan and successful regression suite. The code cleanup report explains why.
+
+## Validations
+
+| Check | Result | Evidence / notes |
 |---|---|---|
-| FIFO unit tests | NOT RUN | Added a 1,200-lot replay regression test; not yet executed. |
-| Valuation tests | NOT RUN | Added missing-price preservation and batched-write tests; not yet executed. |
-| TypeScript | NOT RUN | No successful CI execution yet. |
-| ESLint | NOT RUN | No successful CI execution yet. |
-| Production build | NOT RUN | No successful CI execution yet. |
-| Neon migration | NOT RUN | No live Neon credentials available in this repository session. |
-| Data import | NOT RUN | No legacy source or target database credentials available. |
-| Real backfill | NOT RUN | Requires live Neon and Helius credentials. |
+| Neon architecture in work branch | PASS (source review) | Central Neon runtime module and Neon migrations/scripts present |
+| Supabase runtime client removed from work branch | PASS (tree review) | No runtime client files or dependency in branch |
+| Authentication regression | BLOCKED | No end-to-end run |
+| Migration runner source checks | PASS (source review) | Verify-only avoids ledger creation |
+| Live Neon connection/schema | BLOCKED | No live DB credentials or execution |
+| Legacy data import | BLOCKED | No source/target DB credentials; script is guarded |
+| Real wallet backfill | BLOCKED | No live Neon/Helius credentials |
+| Helius/Solscan independent reconciliation | BLOCKED | No provider credentials or real test sample |
+| Raw precision tests | ADDED / NOT RUN | tests/balance-deltas.test.ts |
+| FIFO tests | ADDED / NOT RUN | tests/fifo.test.ts |
+| Valuation tests | ADDED / NOT RUN | tests/valuation.test.ts |
+| Reputation tests | ADDED / NOT RUN | tests/reputation.test.ts |
+| TypeScript | BLOCKED | CI did not allocate a runner |
+| ESLint | BLOCKED | CI did not allocate a runner |
+| Unit tests | BLOCKED | No test step executed |
+| Integration tests | BLOCKED | No controlled Neon test database |
+| Production build | BLOCKED | No build step executed |
+| npm lockfile / npm ci | BLOCKED | No real lockfile; do not fabricate one |
+| Dead-code/dependency scan | BLOCKED | Dependency graph unavailable |
+| EXPLAIN ANALYZE / measured DB performance | BLOCKED | No representative live/test data |
+| Security end-to-end review | BLOCKED | Source review only; no runtime validation |
 
-Latest branch head at report update: `d0310a08a509c22012030b5de88dd685b96103bd`. Workflow run `52615266840` completed as failure before executing any step: the job had `runner_id = 0`, an empty runner name and `steps = []`. The job logs are not available because no runner log artifact was created. GitHub's official status page currently reports Actions operational and no incidents for December 29, 2026; this does not establish a general Actions outage or identify the repository-specific reason for runner non-allocation. Neither a queued run nor this runner-allocation failure is evidence that tests passed.
+### CI evidence
 
-## Remaining blockers
+Latest previously inspected workflow run 52615454074 failed before runner allocation. GitHub reported runner_id = 0 and no executable job steps/logs. Therefore no claim is made that typecheck, lint, tests or build passed. The root cause of runner non-allocation is unknown. The workflow was adjusted to avoid cancel-in-progress behavior, but the new workflow run must allocate a runner before any CI gate can be accepted.
 
-1. Obtain a CI run that allocates a runner and executes install, typecheck, lint, Vitest and production build.
-2. Generate and commit a real npm lockfile, then use `npm ci` in CI.
-3. Apply and verify Neon migrations `0001` and `0002` against the target Neon project.
-4. Perform the one-time public-schema import if legacy Supabase data exists.
-5. Run the full Helius backfill and inspect the resulting audit and chain-reconciliation reports.
-6. Continue validation of multi-leg/token-to-token parsing, cross-wallet basis carryover and parser raw-quantity precision.
-7. Validate price freshness and the full reputation gate against real wallet data.
+## Database, data and backfill
 
-## Acceptance decision
+- Neon migration 0001 and migration 0002: **not applied to live Neon**.
+- Existing records from Supabase: **not imported**.
+- Helius historical backfill: **not run**.
+- Reconciliation against Helius/Solscan: **not run**.
+- No production data was written or deleted during this GitHub source update.
 
-**Prompt 03.2: PARTIALLY COMPLETED.**
+## Acceptance assessment
 
-The identified code-level defects and performance bottlenecks have been corrected in the Neon branch and regression tests have been added. However, CI, live Neon migration, data import and real wallet backfill have not been verified. This is not a production-ready completion declaration and does not authorize advancing to Prompt 04.
+| Area | State | Reason |
+|---|---|---|
+| Neon architecture | PARTIAL | Consolidated in branch; not merged or connected to live Neon |
+| Supabase persistence removal | PARTIAL | Removed in work branch; default main still has legacy runtime |
+| Authentication | PARTIAL | SIWS source implemented; end-to-end tests not run |
+| Branch consolidation | PARTIAL | Correct branch selected and kept PR open; not merged |
+| Migrations | PARTIAL | Single Neon migration path present; live apply/verify blocked |
+| Neon connectivity | BLOCKED | Credentials/runtime unavailable |
+| Import/backfill | BLOCKED | No live database/provider credentials |
+| Parser precision | PARTIAL | Persisted values rebuilt from raw Helius balances; parser classification and complex routes remain limited |
+| Multi-leg swaps | BLOCKED / PARTIAL | Unsupported cases are fail-closed; complete decomposition not built |
+| Cross-wallet basis | BLOCKED | No proven wallet ownership/basis transfer model |
+| Drawdown | BLOCKED | Correctly unavailable; requires equity history and capital-flow accounting |
+| Code cleanup | PARTIAL | Supabase runtime/migrations removed in branch; broader static dead-code scan not run |
+| CI and tests | BLOCKED | Runner has not executed steps |
+| Production build/deploy | BLOCKED | No successful build/deployment validation |
+
+## Preparation for the next prompt
+
+1. **¿Está consolidada la arquitectura Neon?** PARCIALMENTE — en la rama de trabajo sí; falta merge controlado y conexión/verificación del proyecto Neon.
+2. **¿Se han eliminado las dependencias obsoletas?** PARCIALMENTE — se retiró Supabase runtime del branch; el importador histórico sigue por necesidad y main conserva la implementación anterior hasta el merge.
+3. **¿Se ha depurado el código?** PARCIALMENTE — se corrigieron defectos localizados; un análisis completo de código muerto/dependencias no se ejecutó.
+4. **¿Se ha optimizado el rendimiento?** PARCIALMENTE — se redujeron round-trips de valoración/replay y se eliminó Array.shift del FIFO; no existen benchmarks ni EXPLAIN ANALYZE.
+5. **¿Se han ejecutado correctamente los tests?** NO — hay regresiones añadidas, pero CI no inició sus pasos y no hay ejecución local.
+6. **¿Se puede desplegar la aplicación sin errores conocidos?** NO — no se ha verificado build, auth E2E, conexión Neon ni backfill.
+7. **¿Está el motor contable suficientemente validado para alimentar los módulos posteriores?** NO — aún faltan validación live, cobertura multileg, transferencias entre wallets y drawdown de equity. Mantener el gate de reputación cerrado es deliberado.
+
+**Conclusión:** Prompt 03.2 queda **PARTIALLY COMPLETED**. No avanzar a Prompt 04 ni fusionar PR #1 hasta superar los bloqueos descritos.
