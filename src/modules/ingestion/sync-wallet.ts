@@ -77,7 +77,16 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     }
   }
 
-  const accountingHistoryComplete = historyComplete && replayComplete;
+  const { count: unsupportedSwapCount, error: swapCountError } = await db
+    .from("swaps")
+    .select("id", { count: "exact", head: true })
+    .eq("wallet_id", walletId)
+    .eq("kind", "swap");
+  if (swapCountError) throw new Error(`Could not count unsupported swap events: ${swapCountError.message}`);
+
+  // Token-to-token/multi-leg swaps are visible but their two-sided inventory movement
+  // is not yet decomposed. Do not rank a wallet while such accounting gaps exist.
+  const accountingHistoryComplete = historyComplete && replayComplete && (unsupportedSwapCount ?? 0) === 0;
   const trades: AccountingTrade[] = rows.map((row) => ({
     signature: row.signature,
     kind: row.kind as AccountingTrade["kind"],
@@ -131,6 +140,10 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     if (lotError) throw new Error(lotError.message);
   }
 
+  const scoreReason = (unsupportedSwapCount ?? 0) > 0
+    ? `Accounting excludes ${unsupportedSwapCount} token-to-token or multi-leg swap events; wallet is not rankable yet.`
+    : scored.reason;
+
   const metrics = {
     wallet_id: walletId,
     realized_pnl_usd: fifo.realizedPnlUsd,
@@ -148,11 +161,12 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     unmatched_sale_quantity: fifo.unmatchedSaleQuantity,
     unknown_basis_sold_quantity: fifo.unknownBasisSoldQuantity,
     unmatched_transfer_out_quantity: fifo.unmatchedTransferOutQuantity,
+    unsupported_swaps_count: unsupportedSwapCount ?? 0,
     history_complete: accountingHistoryComplete,
     reputation_score: scored.score,
     confidence_score: scored.confidence,
     score_version: scored.modelVersion,
-    score_reason: scored.reason,
+    score_reason: scoreReason,
     updated_at: new Date().toISOString(),
   };
 
@@ -173,7 +187,8 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
       winRate: fifo.winRate,
       maxDrawdownPct: fifo.maxDrawdownPct,
       eligible: scored.eligible,
-      reason: scored.reason,
+      reason: scoreReason,
+      unsupportedSwapCount: unsupportedSwapCount ?? 0,
     },
   });
   if (snapshotError) throw new Error(snapshotError.message);
@@ -184,6 +199,7 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     reputationEligible: scored.eligible,
     accountingHistoryComplete,
     replayCapped: !replayComplete,
+    unsupportedSwapCount: unsupportedSwapCount ?? 0,
   };
 }
 

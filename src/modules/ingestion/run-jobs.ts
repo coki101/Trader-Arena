@@ -71,6 +71,7 @@ export async function runWalletSyncJobs(limit = 1) {
       const result = await syncWalletPage(job.wallet_id, mode);
       const { error: completeError } = await db.from("ingestion_jobs").update({
         status: result.moreHistory ? "queued" : "completed",
+        attempts: result.moreHistory ? 0 : job.attempts,
         started_at: null,
         finished_at: result.moreHistory ? null : new Date().toISOString(),
         last_error: null,

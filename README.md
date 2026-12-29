@@ -26,7 +26,7 @@ Trader Arena is a Solana-native trader intelligence MVP: public wallet tracking,
 This is a functional first implementation slice, not yet a production-complete trading reputation platform.
 
 - Wallet ingestion supports the initial historical backfill plus newest-first incremental refresh every five minutes. Each refresh paginates to the previously stored signature marker and rebuilds accounting only after its refresh window is complete. One page is processed per job invocation, so high-volume wallets may lag.
-- Multi-hop and token-to-token swap accounting remains excluded from PnL.
+- Multi-hop and token-to-token swap accounting remains excluded from PnL; wallets with these unsupported events are withheld from reputation ranking.
 - Unrealized mark-to-market and historical portfolio equity snapshots are not yet implemented.
 - Battle result calculation is disabled until comparable period-boundary snapshots exist.
 - Follow/feed/comment/reaction/notification UI and write APIs remain to be built.

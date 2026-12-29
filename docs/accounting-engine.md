@@ -61,7 +61,7 @@ Birdeye prices are requested at the midpoint of the containing minute. This is a
 ## Exclusions
 
 - Ordinary token transfers are not trades.
-- Token-to-token swaps are retained in activity but excluded from current FIFO because their cost translation requires pricing both legs and mapping token basis.
+- Token-to-token swaps are retained in activity but excluded from current FIFO because their two-sided inventory movement, price translation and basis mapping are not yet decomposed. Any wallet with these unsupported swap events is marked accounting-incomplete and withheld from reputation ranking until the event is handled.
 - Multi-leg or ambiguous swaps may be simplified by the upstream balance-delta parser; those must not be presented as complete route attribution.
 - Missing prices and acquisition basis remain unknown.
 - Current unrealized mark-to-market PnL is not yet implemented. Open positions show quantity and known/unknown cost basis only.
