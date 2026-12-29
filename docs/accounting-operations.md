@@ -6,7 +6,7 @@ This runbook applies and verifies migrations 007, 008 and 009, backfills tracked
 
 Copy .env.example to .env.local and set NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, HELIUS_API_KEY, BIRDEYE_API_KEY, CRON_SECRET, SUPABASE_DB_URL, and TRADER_ARENA_BASE_URL. Keep the service-role key and Postgres URL server-side; never commit .env.local.
 
-SUPABASE_DB_URL is the Supabase Postgres direct connection string from the project database settings; do not use a transaction pooler URL for schema migrations. TRADER_ARENA_BASE_URL must point to a running/deployed version with the /api/jobs/sync worker and CRON_SECRET active.
+SUPABASE_DB_URL is the Supabase Postgres direct connection string from the project database settings; do not use a transaction pooler URL for schema migrations. TRADER_ARENA_BASE_URL must point to a running/deployed version that contains this PR's normalization-aware sync-wallet worker, with the /api/jobs/sync endpoint and CRON_SECRET active. Do not run the full replay against an older deployment: it will not populate migration 009 normalization outcomes.
 
 ## Apply and verify migrations
 
@@ -24,7 +24,7 @@ Preview jobs first: `npm run accounting:backfill -- --dry-run`.
 
 Run incremental refresh plus accounting rebuild: `npm run accounting:backfill`.
 
-After applying migration 009, run full historical Helius replay once: `npm run accounting:full-backfill`. This is required because pre-existing transactions are marked pending until the parser reprocesses their full history. Full mode is explicit, refuses to run while active jobs exist, resets wallet cursors and re-fetches history; it does not delete existing transaction or swap rows. This can consume provider quota and take a long time. Do not start it without reviewing the target project and Helius limits.
+After applying migration 009 and deploying the code from this PR, run full historical Helius replay once: `npm run accounting:full-backfill`. This is required because pre-existing transactions are marked pending until the parser reprocesses their full history. Full mode is explicit, refuses to run while active jobs exist, resets wallet cursors and re-fetches history; it does not delete existing transaction or swap rows. This can consume provider quota and take a long time. Do not start it without reviewing the target project and Helius limits.
 
 The CLI queues one wallet job per tracked wallet and calls the existing authenticated worker until no jobs remain or --max-rounds=N is reached. The worker ingests one Helius history page per request. Failed/pending jobs prevent a success exit and must be investigated before rerunning.
 
