@@ -35,7 +35,7 @@ describe("FIFO accounting", () => {
       buy("buy", 10, 100, 1),
       sell("sale", 20, 400, 2),
     ]);
-    expect(result.realizedPnlUsd).toBe(300);
+    expect(result.realizedPnlUsd).toBe(100);
     expect(result.unmatchedSaleQuantity).toBe(10);
   });
 
@@ -46,8 +46,8 @@ describe("FIFO accounting", () => {
       sell("partial", 5, 40, 3),
     ]);
     expect(result.positions[0]?.quantity).toBe(25);
-    expect(result.positions[0]?.unknownBasisQuantity).toBe(20);
-    expect(result.positions[0]?.knownCostBasisUsd).toBe(25);
+    expect(result.positions[0]?.unknownBasisQuantity).toBe(15);
+    expect(result.positions[0]?.knownCostBasisUsd).toBe(50);
   });
 
   it("sorts transactions by timestamp rather than provider order", () => {
