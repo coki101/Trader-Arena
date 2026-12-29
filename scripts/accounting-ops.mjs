@@ -386,14 +386,53 @@ async function verifyChain() {
   if (!apiKey) stop("Set HELIUS_API_KEY before running the independent chain audit.");
   const limitArg = process.argv.slice(3).find((item) => item.startsWith("--limit="));
   const limit = Math.max(1, Math.min(200, Number(limitArg?.split("=")[1] ?? 50)));
-  const [walletRows, eventResult] = await Promise.all([
+  const [walletRows, eventResult, matchResult] = await Promise.all([
     rows(db, "tracked_wallets", "id,address"),
     db.from("swaps").select("wallet_id,signature,kind,mint,token_amount,block_time")
       .in("kind", ["buy", "sell", "transfer_in", "transfer_out"])
       .order("block_time", { ascending: false }).limit(limit),
+    db.from("realized_trade_matches").select("wallet_id,mint,quantity,entry_unit_cost_usd,cost_basis_usd,gross_proceeds_usd,exit_fee_usd,net_proceeds_usd,realized_pnl_usd,buy_signature,sell_signature,closed_at")
+      .order("closed_at", { ascending: false }).limit(Math.min(limit * 2, 400)),
   ]);
   checked("Read normalized events for chain audit", eventResult);
+  checked("Read realized matches for PnL arithmetic audit", matchResult);
   const events = eventResult.data ?? [];
+  const fifoMathChecks = (matchResult.data ?? []).map((match) => {
+    const quantity = decimalToRaw(match.quantity, 18);
+    const unitCost = decimalToRaw(match.entry_unit_cost_usd, 18);
+    const costBasis = decimalToRaw(match.cost_basis_usd, 18);
+    const grossProceeds = decimalToRaw(match.gross_proceeds_usd, 18);
+    const exitFee = decimalToRaw(match.exit_fee_usd, 18);
+    const netProceeds = decimalToRaw(match.net_proceeds_usd, 18);
+    const realizedPnl = decimalToRaw(match.realized_pnl_usd, 18);
+    const unavailable = [quantity, unitCost, costBasis, grossProceeds, exitFee, netProceeds, realizedPnl].some((value) => value === null);
+    if (unavailable) {
+      return {
+        status: "inconclusive",
+        buySignature: match.buy_signature,
+        sellSignature: match.sell_signature,
+        reason: "One or more FIFO match amounts are missing or exceed 18-decimal precision.",
+      };
+    }
+    const scale = 10n ** 18n;
+    const expectedBasis = (unitCost * quantity) / scale;
+    const expectedNet = grossProceeds - exitFee;
+    const expectedPnl = expectedNet - costBasis;
+    const near = (left, right) => (left >= right ? left - right : right - left) <= 1n;
+    const basisOk = near(expectedBasis, costBasis);
+    const netOk = near(expectedNet, netProceeds);
+    const pnlOk = near(expectedPnl, realizedPnl);
+    return {
+      status: basisOk && netOk && pnlOk ? "match" : "mismatch",
+      buySignature: match.buy_signature,
+      sellSignature: match.sell_signature,
+      costBasisMathOk: basisOk,
+      netProceedsMathOk: netOk,
+      realizedPnlMathOk: pnlOk,
+      solscanBuyUrl: explorer(match.buy_signature),
+      solscanSellUrl: explorer(match.sell_signature),
+    };
+  });
   const walletById = new Map(walletRows.values.map((wallet) => [wallet.id, wallet.address]));
   const signatures = [...new Set(events.map((event) => event.signature))];
   const storedTransactions = signatures.length
@@ -490,14 +529,22 @@ async function verifyChain() {
     matched: results.filter((result) => result.status === "match").length,
     mismatched: results.filter((result) => result.status.includes("mismatch")).length,
     inconclusive: results.filter((result) => result.status === "inconclusive").length,
-    scope: "Raw wallet-owned token balance deltas and network fee only; USD execution price/PnL still requires separate price and FIFO checks.",
+    fifoPnlMath: {
+      checkedMatches: fifoMathChecks.length,
+      matched: fifoMathChecks.filter((result) => result.status === "match").length,
+      mismatched: fifoMathChecks.filter((result) => result.status === "mismatch").length,
+      inconclusive: fifoMathChecks.filter((result) => result.status === "inconclusive").length,
+      results: fifoMathChecks,
+    },
+    scope: "Raw wallet-owned token balance deltas/network fees are compared with Helius; FIFO match arithmetic checks cost basis, net proceeds and realized PnL. USD execution price still requires independent price review.",
     solscanVerification: "Solscan links are supplied for manual explorer review; no Solscan API response is claimed.",
     results,
   };
   await mkdir(resolve("reports"), { recursive: true });
   await writeFile(resolve("reports/chain-reconciliation.json"), JSON.stringify(summary, null, 2) + "\n");
   console.log(JSON.stringify(summary, null, 2));
-  if (summary.mismatched > 0 || summary.inconclusive > 0 || summary.sampleSize === 0) {
+  if (summary.mismatched > 0 || summary.inconclusive > 0 || summary.sampleSize === 0 ||
+      summary.fifoPnlMath.mismatched > 0 || summary.fifoPnlMath.inconclusive > 0) {
     process.exitCode = 1;
   }
 }
