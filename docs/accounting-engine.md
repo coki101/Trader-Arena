@@ -84,4 +84,4 @@ Reputation scoring continues to require minimum sample size and coverage. Incomp
 - Parser coverage for Pump.fun, PumpSwap, Raydium and Jupiter still needs real fixtures and live wallet validation. No protocol completeness claim is made.
 - ROI is not capital-flow adjusted. Drawdown is realized-only. Time-weighted returns, average holding duration by strategy and concentration/risk exposure are not yet computed.
 - Daily snapshots are latest samples per UTC day, not end-of-day equity.
-- Migration 008 must be applied to the Supabase project before the new SQL RPC, leg indexes and realized ledger are available.
+- The Neon baseline in db/migrations/0001_neon_baseline.sql defines the leg indexes, realized ledger and atomic accounting RPC.
