@@ -57,6 +57,9 @@ async function verify() {
   await probe("008 realized trade ledger", "realized_trade_matches", "id,wallet_id,mint,buy_signature,sell_signature,quantity,realized_pnl_usd,accounting_version");
   await probe("008 swaps leg index", "swaps", "id,signature,leg_index");
   await probe("008 lot leg index", "position_lots", "id,source_signature,source_leg_index");
+  await probe("009 transaction normalization audit", "transactions", "normalization_status,normalization_reason,normalization_checked_at,parser_version");
+  await probe("009 reconciliation gap count", "accounting_reconciliation", "unparsed_transaction_count");
+  await probe("009 metrics gap count", "trader_metrics", "unparsed_transactions_count");
 
   const migration008Ready = checks.filter((entry) => entry.label.startsWith("008")).every((entry) => entry.ok);
   if (migration008Ready) {
@@ -95,9 +98,9 @@ function explorer(signature) {
 async function audit() {
   const db = dbClient();
   const [
-    walletRows, unsupported, missingQuotes, missingFees, missingPrices, unknownBasis,
+    walletRows, unsupported, missingQuotes, missingFees, missingPrices, unknownBasis, unparsed,
     transactions, swaps, quoteSamples, feeSamples, swapSamples, priceSamples,
-    basisSamples, matchRows, reconciliationRows,
+    basisSamples, unparsedSamples, matchRows, reconciliationRows,
   ] = await Promise.all([
     rows(db, "tracked_wallets", "id,address,sync_status,history_complete,indexed_transactions,last_synced_at,last_error"),
     count(db, "swaps", (q) => q.eq("kind", "swap")),
@@ -105,6 +108,7 @@ async function audit() {
     count(db, "swaps", (q) => q.in("kind", ["buy", "sell"]).is("fee_usd", null)),
     count(db, "trading_positions", (q) => q.gt("quantity", "0").is("current_price_usd", null)),
     count(db, "trading_positions", (q) => q.gt("quantity", "0").gt("unknown_basis_quantity", "0")),
+    count(db, "transactions", (q) => q.eq("succeeded", true).neq("normalization_status", "normalized")),
     count(db, "transactions", (q) => q.eq("succeeded", true)),
     count(db, "swaps"),
     db.from("swaps").select("wallet_id,signature,kind,mint,token_amount,quote_asset,quote_amount,quote_value_usd,fee_usd,block_time")
@@ -117,6 +121,9 @@ async function audit() {
       .gt("quantity", "0").is("current_price_usd", null).limit(50),
     db.from("trading_positions").select("wallet_id,mint,quantity,known_cost_basis_usd,unknown_basis_quantity")
       .gt("quantity", "0").gt("unknown_basis_quantity", "0").limit(50),
+    db.from("transactions").select("wallet_id,signature,block_time,normalization_status,normalization_reason")
+      .eq("succeeded", true).neq("normalization_status", "normalized")
+      .order("block_time", { ascending: false }).limit(50),
     db.from("realized_trade_matches").select("wallet_id,mint,buy_signature,sell_signature,quantity,cost_basis_usd,net_proceeds_usd,realized_pnl_usd,closed_at")
       .order("closed_at", { ascending: false }).limit(500),
     rows(db, "accounting_reconciliation",
@@ -127,7 +134,8 @@ async function audit() {
   for (const [label, result] of [
     ["Missing quote samples", quoteSamples], ["Missing fee samples", feeSamples],
     ["Unsupported swap samples", swapSamples], ["Missing price samples", priceSamples],
-    ["Unknown basis samples", basisSamples], ["Realized matches", matchRows],
+    ["Unknown basis samples", basisSamples], ["Unnormalized transaction samples", unparsedSamples],
+    ["Realized matches", matchRows],
   ]) checked(label, result);
 
   const wallets = walletRows.values;
@@ -171,6 +179,10 @@ async function audit() {
     walletById.get(row.wallet_id) ?? row.wallet_id, "unsupported_swap", row.mint, row.token_amount,
     row.signature, explorer(row.signature), "Unsupported token-to-token or multi-leg swap excluded from FIFO.",
   ]);
+  for (const row of unparsedSamples.data ?? []) evidence.push([
+    walletById.get(row.wallet_id) ?? row.wallet_id, "normalization_" + row.normalization_status, "",
+    "", row.signature, explorer(row.signature), row.normalization_reason ?? "No parser diagnostic was recorded.",
+  ]);
   for (const row of matchRows.data ?? []) {
     evidence.push([
       walletById.get(row.wallet_id) ?? row.wallet_id, "buy_match", row.mint, row.quantity,
@@ -194,6 +206,7 @@ async function audit() {
       buySellEventsMissingUsdFee: missingFees,
       openPositionsMissingCurrentPrice: missingPrices,
       openPositionsWithUnknownAcquisitionBasis: unknownBasis,
+      successfulTransactionsNotNormalized: unparsed,
       successfulTransactions: transactions,
       normalizedActivityRows: swaps,
       walletsWithIncompleteOrMissingReconciliation: unreconciled.length,
@@ -215,6 +228,7 @@ async function audit() {
       unsupportedSwaps: swapSamples.data ?? [],
       openPositionsMissingPrice: priceSamples.data ?? [],
       openPositionsUnknownBasis: basisSamples.data ?? [],
+      successfulTransactionsNotNormalized: unparsedSamples.data ?? [],
       realizedTradeMatches: matchRows.data ?? [],
       realizedTradeMatchesLimit: 500,
     },
