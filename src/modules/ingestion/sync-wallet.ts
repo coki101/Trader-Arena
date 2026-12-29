@@ -40,19 +40,42 @@ async function feeValueUsd(feeSol: number, blockTime: number): Promise<number | 
 
 export async function rebuildWalletAccounting(walletId: string, historyComplete: boolean) {
   const db = getAdminSupabase();
-  const { data: rows, error } = await db
-    .from("swaps")
-    .select("signature,kind,mint,token_amount,quote_value_usd,fee_usd,block_time")
-    .eq("wallet_id", walletId)
-    .in("kind", ["buy", "sell"])
-    .order("block_time", { ascending: true })
-    .limit(20000);
+  const rows: Array<{
+    signature: string;
+    kind: string;
+    mint: string;
+    token_amount: number | string;
+    quote_value_usd: number | string | null;
+    fee_usd: number | string | null;
+    block_time: string;
+  }> = [];
+  const pageSize = 1000;
+  const maxReplayTrades = 50000;
+  let replayComplete = false;
 
-  if (error) throw new Error(`Could not load wallet trades: ${error.message}`);
+  for (let offset = 0; offset < maxReplayTrades; offset += pageSize) {
+    const { data: page, error } = await db
+      .from("swaps")
+      .select("signature,kind,mint,token_amount,quote_value_usd,fee_usd,block_time")
+      .eq("wallet_id", walletId)
+      .in("kind", ["buy", "sell", "transfer_in", "transfer_out"])
+      .order("block_time", { ascending: true })
+      .order("signature", { ascending: true })
+      .range(offset, offset + pageSize - 1);
 
-  const trades: AccountingTrade[] = (rows ?? []).map((row) => ({
+    if (error) throw new Error(`Could not load wallet accounting events: ${error.message}`);
+    const batch = page ?? [];
+    rows.push(...batch);
+    if (batch.length < pageSize) {
+      replayComplete = true;
+      break;
+    }
+  }
+
+  const accountingHistoryComplete = historyComplete && replayComplete;
+  const trades: AccountingTrade[] = rows.map((row) => ({
     signature: row.signature,
-    kind: row.kind as "buy" | "sell",
+    kind: row.kind as AccountingTrade["kind"],
     mint: row.mint,
     tokenAmount: Number(row.token_amount),
     valueUsd: row.quote_value_usd === null ? null : Number(row.quote_value_usd),
@@ -63,7 +86,7 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
   const fifo = calculateFifo(trades);
   const scored = scoreTrader({
     ...fifo,
-    coverageRatio: historyComplete ? fifo.coverageRatio : 0,
+    coverageRatio: accountingHistoryComplete ? fifo.coverageRatio : 0,
   });
 
   const { error: deletePositionsError } = await db
@@ -114,12 +137,13 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
     wins: fifo.wins,
     win_rate: fifo.winRate,
     max_drawdown_pct: fifo.maxDrawdownPct,
-    coverage_ratio: historyComplete ? fifo.coverageRatio : 0,
+    coverage_ratio: accountingHistoryComplete ? fifo.coverageRatio : 0,
     eligible_trades: fifo.eligibleTrades,
     fully_priced_trades: fifo.fullyPricedTrades,
     unmatched_sale_quantity: fifo.unmatchedSaleQuantity,
     unknown_basis_sold_quantity: fifo.unknownBasisSoldQuantity,
-    history_complete: historyComplete,
+    unmatched_transfer_out_quantity: fifo.unmatchedTransferOutQuantity,
+    history_complete: accountingHistoryComplete,
     reputation_score: scored.score,
     confidence_score: scored.confidence,
     score_version: scored.modelVersion,
@@ -149,7 +173,13 @@ export async function rebuildWalletAccounting(walletId: string, historyComplete:
   });
   if (snapshotError) throw new Error(snapshotError.message);
 
-  return { trades: trades.length, positions: positions.length, reputationEligible: scored.eligible };
+  return {
+    trades: trades.length,
+    positions: positions.length,
+    reputationEligible: scored.eligible,
+    accountingHistoryComplete,
+    replayCapped: !replayComplete,
+  };
 }
 
 export async function syncWalletPage(walletId: string) {

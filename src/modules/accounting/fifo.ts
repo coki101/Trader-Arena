@@ -1,4 +1,4 @@
-export type TradeKind = "buy" | "sell";
+export type TradeKind = "buy" | "sell" | "transfer_in" | "transfer_out";
 
 export type AccountingTrade = {
   signature: string;
@@ -44,6 +44,7 @@ export type FifoResult = {
   coverageRatio: number;
   unmatchedSaleQuantity: number;
   unknownBasisSoldQuantity: number;
+  unmatchedTransferOutQuantity: number;
 };
 
 type MutableLot = OpenLot;
@@ -70,6 +71,7 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
   let maxDrawdownPct = 0;
   let unmatchedSaleQuantity = 0;
   let unknownBasisSoldQuantity = 0;
+  let unmatchedTransferOutQuantity = 0;
   let fullyPricedTrades = 0;
 
   const positionFor = (mint: string): MutablePosition => {
@@ -100,6 +102,40 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
     const position = positionFor(trade.mint);
     const tokenLots = lots.get(trade.mint) ?? [];
     lots.set(trade.mint, tokenLots);
+
+    if (trade.kind === "transfer_in") {
+      // An external deposit creates inventory with unknown original acquisition basis.
+      tokenLots.push({
+        mint: trade.mint,
+        signature: trade.signature,
+        acquiredAt: trade.time,
+        remainingQty: trade.tokenAmount,
+        unitCostUsd: null,
+      });
+      position.unknownBasisQuantity += trade.tokenAmount;
+      continue;
+    }
+
+    if (trade.kind === "transfer_out") {
+      // An external withdrawal removes FIFO inventory but is never a taxable sale/PnL event.
+      let remainingTransfer = trade.tokenAmount;
+      while (remainingTransfer > EPSILON && tokenLots.length > 0) {
+        const lot = tokenLots[0]!;
+        const consumed = Math.min(lot.remainingQty, remainingTransfer);
+        if (consumed <= EPSILON) {
+          tokenLots.shift();
+          continue;
+        }
+        remainingTransfer -= consumed;
+        lot.remainingQty -= consumed;
+        if (lot.unitCostUsd === null) {
+          position.unknownBasisQuantity = Math.max(0, position.unknownBasisQuantity - consumed);
+        }
+        if (lot.remainingQty <= EPSILON) tokenLots.shift();
+      }
+      unmatchedTransferOutQuantity += Math.max(0, remainingTransfer);
+      continue;
+    }
 
     const feeKnown = trade.feeUsd !== null && Number.isFinite(trade.feeUsd) && trade.feeUsd >= 0;
     const valueKnown = finitePositive(trade.valueUsd);
@@ -202,6 +238,7 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
   }
 
   const eligibleTrades = trades.filter((trade) =>
+    (trade.kind === "buy" || trade.kind === "sell") &&
     trade.signature && trade.mint && Number.isFinite(trade.tokenAmount) && trade.tokenAmount > 0,
   ).length;
   return {
@@ -221,5 +258,6 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
     coverageRatio: eligibleTrades > 0 ? fullyPricedTrades / eligibleTrades : 0,
     unmatchedSaleQuantity,
     unknownBasisSoldQuantity,
+    unmatchedTransferOutQuantity,
   };
 }

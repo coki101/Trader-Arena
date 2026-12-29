@@ -7,6 +7,12 @@ const buy = (signature: string, quantity: number, valueUsd: number | null, time:
 const sell = (signature: string, quantity: number, valueUsd: number | null, time: number) => ({
   signature, kind: "sell" as const, mint: "MEME", tokenAmount: quantity, valueUsd, feeUsd: 0, time,
 });
+const transferIn = (signature: string, quantity: number, time: number) => ({
+  signature, kind: "transfer_in" as const, mint: "MEME", tokenAmount: quantity, valueUsd: null, feeUsd: null, time,
+});
+const transferOut = (signature: string, quantity: number, time: number) => ({
+  signature, kind: "transfer_out" as const, mint: "MEME", tokenAmount: quantity, valueUsd: null, feeUsd: null, time,
+});
 
 describe("FIFO accounting", () => {
   it("realizes profit against the oldest known lot", () => {
@@ -48,6 +54,41 @@ describe("FIFO accounting", () => {
     expect(result.positions[0]?.quantity).toBe(25);
     expect(result.positions[0]?.unknownBasisQuantity).toBe(15);
     expect(result.positions[0]?.knownCostBasisUsd).toBe(50);
+  });
+
+  it("treats transferred-in tokens as unknown-basis FIFO lots before later buys", () => {
+    const result = calculateFifo([
+      transferIn("deposit", 100, 1),
+      buy("later-buy", 100, 100, 2),
+      sell("sale", 100, 250, 3),
+    ]);
+    expect(result.realizedPnlUsd).toBe(0);
+    expect(result.closedTrades).toBe(0);
+    expect(result.unknownBasisSoldQuantity).toBe(100);
+    expect(result.positions[0]?.quantity).toBe(100);
+    expect(result.positions[0]?.knownCostBasisUsd).toBe(100);
+  });
+
+  it("removes transferred-out inventory without recording a sale or profit", () => {
+    const result = calculateFifo([
+      buy("buy", 100, 100, 1),
+      transferOut("withdrawal", 100, 2),
+      sell("later-sale", 100, 250, 3),
+    ]);
+    expect(result.realizedPnlUsd).toBe(0);
+    expect(result.closedTrades).toBe(0);
+    expect(result.unmatchedSaleQuantity).toBe(100);
+    expect(result.unmatchedTransferOutQuantity).toBe(0);
+    expect(result.positions[0]?.quantity).toBe(0);
+  });
+
+  it("tracks transfer withdrawals that exceed known wallet inventory", () => {
+    const result = calculateFifo([
+      transferOut("unmatched-withdrawal", 50, 1),
+    ]);
+    expect(result.unmatchedTransferOutQuantity).toBe(50);
+    expect(result.eligibleTrades).toBe(0);
+    expect(result.coverageRatio).toBe(0);
   });
 
   it("sorts transactions by timestamp rather than provider order", () => {

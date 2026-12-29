@@ -128,6 +128,7 @@ create table if not exists public.trader_metrics (
   fully_priced_trades integer not null default 0,
   unmatched_sale_quantity numeric(38,18) not null default 0,
   unknown_basis_sold_quantity numeric(38,18) not null default 0,
+  unmatched_transfer_out_quantity numeric(38,18) not null default 0,
   history_complete boolean not null default false,
   reputation_score integer,
   confidence_score numeric(10,4),

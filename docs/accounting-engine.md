@@ -30,6 +30,12 @@ For a missing quote or unknown non-zero fee:
 
 A null cost is not zero cost.
 
+## External transfers
+
+A transfer-in creates a FIFO lot with unknown acquisition basis. It is not treated as a buy and does not increase the eligible-trade sample. A transfer-out removes inventory from the oldest FIFO lots without generating realized PnL. If a withdrawal exceeds the locally tracked inventory, the unmatched transfer quantity is recorded separately.
+
+This prevents a later sale from incorrectly consuming a purchase made after tokens were first received by transfer. Cross-wallet basis continuity is not implemented yet; a transfer to another tracked wallet remains unknown basis there until wallet-link accounting is added.
+
 ## FIFO sales
 
 A sale consumes the oldest open lot first.
@@ -62,7 +68,7 @@ Birdeye prices are requested at the midpoint of the containing minute. This is a
 
 ## Output
 
-calculateFifo returns open lots, per-mint position aggregates, known cost basis, unknown-basis quantity, realized PnL, matched cost basis, gross profit/loss, profit factor, fully matched closed trades, win rate, realized trade drawdown, input coverage ratio and unmatched/unknown-basis sold quantities.
+calculateFifo returns open lots, per-mint position aggregates, known cost basis, unknown-basis quantity, realized PnL, matched cost basis, gross profit/loss, profit factor, fully matched closed trades, win rate, realized trade drawdown, input coverage ratio, unmatched sale quantity, unknown-basis sold quantity and unmatched transfer-out quantity.
 
 ## Important implementation gap
 
