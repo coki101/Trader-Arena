@@ -16,4 +16,4 @@ The existing integration calls Birdeye historical_price_unix at the midpoint of 
 
 ## Missing prices
 
-A token without a qualifying pool mark remains unpriced. Missing price is never replaced with zero or a guessed price. Partial portfolio totals exclude unpriced positions and must be displayed with the unpriced-position count.
+A token price is labelled stale when its latest stored observation is older than 15 minutes. A token without a qualifying pool mark remains unpriced. Missing price is never replaced with zero or a guessed price. Partial portfolio totals exclude unpriced positions and must be displayed with the unpriced-position count.

@@ -55,9 +55,15 @@ const finitePositive = (value: number | null): value is number =>
   value !== null && Number.isFinite(value) && value > 0;
 
 export function calculateFifo(input: AccountingTrade[]): FifoResult {
-  const trades = [...input].sort(
-    (a, b) => a.time - b.time || a.signature.localeCompare(b.signature),
-  );
+  // Database uniqueness is the primary guard; this second guard makes replay
+  // resilient to accidentally duplicated rows supplied by a caller.
+  const seenEvents = new Set<string>();
+  const trades = input.filter((trade) => {
+    const key = `${trade.signature}:${trade.mint}:${trade.kind}`;
+    if (seenEvents.has(key)) return false;
+    seenEvents.add(key);
+    return true;
+  }).sort((a, b) => a.time - b.time || a.signature.localeCompare(b.signature));
   const lots = new Map<string, MutableLot[]>();
   const positions = new Map<string, MutablePosition>();
   let realizedPnlUsd = 0;

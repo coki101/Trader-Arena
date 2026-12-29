@@ -101,6 +101,41 @@ describe("FIFO accounting", () => {
     expect(result.positions[0]?.unknownBasisQuantity).toBe(10);
   });
 
+  it("supports partial sales and preserves the remaining lot cost", () => {
+    const result = calculateFifo([
+      buy("buy", 10, 100, 1),
+      sell("partial-sale", 5, 80, 2),
+    ]);
+    expect(result.realizedPnlUsd).toBe(30);
+    expect(result.positions[0]?.quantity).toBe(5);
+    expect(result.positions[0]?.knownCostBasisUsd).toBe(50);
+  });
+
+  it("accounts for known buy and sell fees", () => {
+    const result = calculateFifo([
+      { ...buy("buy-fee", 10, 100, 1), feeUsd: 10 },
+      { ...sell("sell-fee", 10, 150, 2), feeUsd: 5 },
+    ]);
+    expect(result.realizedPnlUsd).toBe(35);
+  });
+
+  it("records a realized loss rather than clipping it to zero", () => {
+    const result = calculateFifo([
+      buy("loss-buy", 10, 100, 1),
+      sell("loss-sale", 10, 50, 2),
+    ]);
+    expect(result.realizedPnlUsd).toBe(-50);
+    expect(result.grossLossUsd).toBe(50);
+    expect(result.wins).toBe(0);
+  });
+
+  it("does not double-count duplicate normalized rows", () => {
+    const event = buy("duplicate-signature", 10, 100, 1);
+    const result = calculateFifo([event, event]);
+    expect(result.positions[0]?.quantity).toBe(10);
+    expect(result.eligibleTrades).toBe(1);
+  });
+
   it("sorts transactions by timestamp rather than provider order", () => {
     const result = calculateFifo([
       sell("sell", 10, 30, 2),

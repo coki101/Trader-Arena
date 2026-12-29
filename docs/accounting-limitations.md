@@ -7,5 +7,7 @@
 5. DEX Screener spot marks are pool indications, not guaranteed executable prices. Thin liquidity, manipulation, stale pools and no-pool tokens can distort or prevent valuation.
 6. Realized ROI excludes external capital-flow adjustment and should not be compared as a money-weighted or time-weighted portfolio return.
 7. Current drawdown is based on realized PnL events, not complete mark-to-market equity.
-8. Historical snapshots are daily upserts captured on the first successful accounting rebuild of each UTC day, not end-of-day close prices.
+8. Historical snapshots are daily upserts updated by the latest successful accounting rebuild of each UTC day, not end-of-day close prices.
 9. Program-specific parser coverage for Pump.fun, PumpSwap, Raydium and Jupiter requires real transaction fixtures and live verification; no protocol-level completeness claim is made.
+
+10. A daily snapshot is a once-per-UTC-day latest successful sample, not a time-weighted or end-of-day valuation.
