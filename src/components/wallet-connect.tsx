@@ -58,14 +58,12 @@ export function WalletConnect() {
     busy.current = true;
     setNotice("");
     try {
-      if (user) {
-        const response = await fetch("/api/auth/signout", {
-          method: "POST",
-          credentials: "same-origin",
-        });
-        if (!response.ok) throw new Error("Could not close the wallet session.");
-        await refreshSession();
-      }
+      const response = await fetch("/api/auth/signout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (!response.ok) throw new Error("Could not close the wallet session.");
+      await refreshSession();
       await disconnect();
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Disconnect failed.");
