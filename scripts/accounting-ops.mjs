@@ -1,218 +1,218 @@
 import { loadEnvConfig } from "@next/env";
-import { createClient } from "@supabase/supabase-js";
-import { randomUUID } from "node:crypto";
+import { Pool } from "@neondatabase/serverless";
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 loadEnvConfig(process.cwd());
 
-const PAGE = 1000;
-const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const databaseUrl = process.env.DATABASE_URL;
+let pool;
 
 function stop(message) {
   throw new Error(message);
 }
 
-function dbClient() {
-  if (!url || !key) stop("Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env.local.");
-  return createClient(url, key, {
-    auth: { autoRefreshToken: false, persistSession: false },
-  });
-}
-
-function checked(label, result) {
-  if (result.error) stop(label + ": " + result.error.message);
-  return result;
-}
-
-async function rows(db, table, columns, { order = "id", ascending = true, max = 100000, filter } = {}) {
-  const values = [];
-  for (let offset = 0; offset < max; offset += PAGE) {
-    const size = Math.min(PAGE, max - offset);
-    let query = db.from(table).select(columns).order(order, { ascending }).range(offset, offset + size - 1);
-    if (filter) query = filter(query);
-    const page = checked("Read " + table, await query).data ?? [];
-    values.push(...page);
-    if (page.length < size) return { values, capped: false };
-  }
-  return { values, capped: true };
-}
-
-async function count(db, table, filter) {
-  let query = db.from(table).select("id", { count: "exact", head: true });
-  if (filter) query = filter(query);
-  return checked("Count " + table, await query).count ?? 0;
-}
-
-async function verify() {
-  const db = dbClient();
-  const checks = [];
-  async function probe(label, table, columns) {
-    const response = await db.from(table).select(columns).limit(0);
-    checks.push({ label, ok: !response.error, detail: response.error?.message ?? "available" });
-  }
-  await probe("007 reconciliation table", "accounting_reconciliation", "id,wallet_id,accounting_version,event_count,unsupported_swap_count,status,warnings,created_at");
-  await probe("007 valuation columns", "trading_positions", "current_price_source,current_price_observed_at,unrealized_pnl_usd");
-  await probe("008 realized trade ledger", "realized_trade_matches", "id,wallet_id,mint,buy_signature,sell_signature,quantity,realized_pnl_usd,accounting_version");
-  await probe("008 swaps leg index", "swaps", "id,signature,leg_index");
-  await probe("008 lot leg index", "position_lots", "id,source_signature,source_leg_index");
-  await probe("009 transaction normalization audit", "transactions", "normalization_status,normalization_reason,normalization_checked_at,parser_version");
-  await probe("009 reconciliation gap count", "accounting_reconciliation", "unparsed_transaction_count");
-  await probe("009 metrics gap count", "trader_metrics", "unparsed_transactions_count");
-
-  const migration008Ready = checks.filter((entry) => entry.label.startsWith("008")).every((entry) => entry.ok);
-  if (migration008Ready) {
-    const rpc = await db.rpc("replace_wallet_accounting", {
-      p_wallet_id: randomUUID(),
-      p_positions: [],
-      p_lots: [],
-      p_realized_matches: [],
+function getPool() {
+  if (!databaseUrl) stop("Set DATABASE_URL to the Neon pooled connection string in .env.local.");
+  if (!pool) {
+    pool = new Pool({
+      connectionString: databaseUrl,
+      max: 5,
+      idleTimeoutMillis: 10000,
+      connectionTimeoutMillis: 10000,
     });
-    checks.push({
-      label: "008 atomic RPC no-op probe",
-      ok: !rpc.error,
-      detail: rpc.error?.message ?? "service-role call accepted without targeting wallet data",
-    });
-  } else {
-    checks.push({ label: "008 atomic RPC no-op probe", ok: false, detail: "Schema probe failed; RPC not called." });
   }
-
-  const report = {
-    project: new URL(url).host,
-    generatedAt: new Date().toISOString(),
-    ok: checks.every((entry) => entry.ok),
-    checks,
-  };
-  console.log(JSON.stringify(report, null, 2));
-  if (!report.ok) process.exitCode = 1;
+  return pool;
 }
 
-function csv(value) {
+async function rows(sql, values = []) {
+  const result = await getPool().query(sql, values);
+  return result.rows;
+}
+
+async function one(sql, values = []) {
+  const result = await getPool().query(sql, values);
+  return result.rows[0] ?? null;
+}
+
+async function count(sql, values = []) {
+  const row = await one(sql, values);
+  return Number(row?.count ?? 0);
+}
+
+async function fetchAll(sql, values = [], pageSize = 1000, maxRows = 100000) {
+  const result = [];
+  for (let offset = 0; offset < maxRows; offset += pageSize) {
+    const page = await rows(sql + " limit " + pageSize + " offset " + offset, values);
+    result.push(...page);
+    if (page.length < pageSize) return { rows: result, capped: false };
+  }
+  return { rows: result, capped: true };
+}
+
+function csvCell(value) {
   return '"' + String(value ?? "").replaceAll('"', '""') + '"';
 }
+
 function explorer(signature) {
   return "https://solscan.io/tx/" + encodeURIComponent(signature);
 }
 
+async function verify() {
+  const result = await one(
+    "select " +
+    "to_regclass('public.profiles') is not null as profiles, " +
+    "to_regclass('public.tracked_wallets') is not null as tracked_wallets, " +
+    "to_regclass('public.transactions') is not null as transactions, " +
+    "to_regclass('public.realized_trade_matches') is not null as realized_trade_matches, " +
+    "to_regclass('public.accounting_reconciliation') is not null as accounting_reconciliation, " +
+    "to_regclass('public.wallet_sessions') is not null as wallet_sessions, " +
+    "to_regprocedure('public.claim_wallet_sync_jobs(integer)') is not null as claim_jobs_rpc, " +
+    "to_regprocedure('public.replace_wallet_accounting(uuid,jsonb,jsonb,jsonb)') is not null as accounting_rpc"
+  );
+
+  const migrations = await rows(
+    "select version,name,applied_at from public.schema_migrations order by version"
+  );
+  const missing = Object.entries(result ?? {}).filter(([, ok]) => !ok).map(([name]) => name);
+  const report = {
+    database: new URL(databaseUrl).host,
+    ready: missing.length === 0,
+    missingObjects: missing,
+    migrations,
+  };
+  console.log(JSON.stringify(report, null, 2));
+  if (!report.ready) process.exitCode = 1;
+
+  if (report.ready) {
+    const probe = await rows(
+      "select public.replace_wallet_accounting($1::uuid,$2::jsonb,$3::jsonb,$4::jsonb) as result",
+      [ "00000000-0000-4000-8000-000000000001", "[]", "[]", "[]" ],
+    );
+    console.log("Atomic accounting function no-op probe: accepted.");
+    void probe;
+  }
+}
+
 async function audit() {
-  const db = dbClient();
   const [
-    walletRows, unsupported, missingQuotes, missingFees, missingPrices, unknownBasis, unparsed,
-    transactions, swaps, quoteSamples, feeSamples, swapSamples, priceSamples,
-    basisSamples, unparsedSamples, matchRows, reconciliationRows,
+    walletsResult,
+    unsupportedSwapEvents,
+    missingUsdQuotes,
+    missingUsdFees,
+    missingPrices,
+    unknownBasis,
+    unparsedTransactions,
+    successfulTransactions,
+    normalizedActivityRows,
+    quoteSamples,
+    feeSamples,
+    unsupportedSamples,
+    priceSamples,
+    basisSamples,
+    unparsedSamples,
+    matchSamples,
+    reconciliationRows,
   ] = await Promise.all([
-    rows(db, "tracked_wallets", "id,address,sync_status,history_complete,indexed_transactions,last_synced_at,last_error"),
-    count(db, "swaps", (q) => q.eq("kind", "swap")),
-    count(db, "swaps", (q) => q.in("kind", ["buy", "sell"]).is("quote_value_usd", null)),
-    count(db, "swaps", (q) => q.in("kind", ["buy", "sell"]).is("fee_usd", null)),
-    count(db, "trading_positions", (q) => q.gt("quantity", "0").is("current_price_usd", null)),
-    count(db, "trading_positions", (q) => q.gt("quantity", "0").gt("unknown_basis_quantity", "0")),
-    count(db, "transactions", (q) => q.eq("succeeded", true).neq("normalization_status", "normalized")),
-    count(db, "transactions", (q) => q.eq("succeeded", true)),
-    count(db, "swaps"),
-    db.from("swaps").select("wallet_id,signature,kind,mint,token_amount,quote_asset,quote_amount,quote_value_usd,fee_usd,block_time")
-      .in("kind", ["buy", "sell"]).is("quote_value_usd", null).order("block_time", { ascending: false }).limit(50),
-    db.from("swaps").select("wallet_id,signature,kind,mint,token_amount,quote_asset,quote_amount,quote_value_usd,fee_usd,block_time")
-      .in("kind", ["buy", "sell"]).is("fee_usd", null).order("block_time", { ascending: false }).limit(50),
-    db.from("swaps").select("wallet_id,signature,kind,mint,token_amount,quote_asset,quote_amount,quote_value_usd,fee_usd,block_time")
-      .eq("kind", "swap").order("block_time", { ascending: false }).limit(50),
-    db.from("trading_positions").select("wallet_id,mint,quantity,current_price_usd,current_price_source,current_price_observed_at")
-      .gt("quantity", "0").is("current_price_usd", null).limit(50),
-    db.from("trading_positions").select("wallet_id,mint,quantity,known_cost_basis_usd,unknown_basis_quantity")
-      .gt("quantity", "0").gt("unknown_basis_quantity", "0").limit(50),
-    db.from("transactions").select("wallet_id,signature,block_time,normalization_status,normalization_reason")
-      .eq("succeeded", true).neq("normalization_status", "normalized")
-      .order("block_time", { ascending: false }).limit(50),
-    db.from("realized_trade_matches").select("wallet_id,mint,buy_signature,sell_signature,quantity,cost_basis_usd,net_proceeds_usd,realized_pnl_usd,closed_at")
-      .order("closed_at", { ascending: false }).limit(500),
-    rows(db, "accounting_reconciliation",
-      "wallet_id,accounting_version,event_count,unsupported_swap_count,unparsed_transaction_count,unmatched_sale_quantity,unknown_basis_sold_quantity,unmatched_transfer_out_quantity,status,warnings,created_at",
-      { order: "created_at", ascending: false, max: 10000 }),
+    fetchAll("select id,address,sync_status,history_complete,indexed_transactions,last_synced_at,last_error from public.tracked_wallets order by id"),
+    count("select count(*)::text as count from public.swaps where kind = 'swap'"),
+    count("select count(*)::text as count from public.swaps where kind in ('buy','sell') and quote_value_usd is null"),
+    count("select count(*)::text as count from public.swaps where kind in ('buy','sell') and fee_usd is null"),
+    count("select count(*)::text as count from public.trading_positions where quantity > 0 and current_price_usd is null"),
+    count("select count(*)::text as count from public.trading_positions where quantity > 0 and unknown_basis_quantity > 0"),
+    count("select count(*)::text as count from public.transactions where succeeded = true and normalization_status <> 'normalized'"),
+    count("select count(*)::text as count from public.transactions where succeeded = true"),
+    count("select count(*)::text as count from public.swaps"),
+    rows("select wallet_id,signature,kind,mint,token_amount,quote_asset,quote_amount,quote_value_usd,fee_usd,block_time from public.swaps where kind in ('buy','sell') and quote_value_usd is null order by block_time desc limit 50"),
+    rows("select wallet_id,signature,kind,mint,token_amount,quote_asset,quote_amount,quote_value_usd,fee_usd,block_time from public.swaps where kind in ('buy','sell') and fee_usd is null order by block_time desc limit 50"),
+    rows("select wallet_id,signature,kind,mint,token_amount,quote_asset,quote_amount,quote_value_usd,fee_usd,block_time from public.swaps where kind = 'swap' order by block_time desc limit 50"),
+    rows("select wallet_id,mint,quantity,current_price_usd,current_price_source,current_price_observed_at from public.trading_positions where quantity > 0 and current_price_usd is null limit 50"),
+    rows("select wallet_id,mint,quantity,known_cost_basis_usd,unknown_basis_quantity from public.trading_positions where quantity > 0 and unknown_basis_quantity > 0 limit 50"),
+    rows("select wallet_id,signature,block_time,normalization_status,normalization_reason from public.transactions where succeeded = true and normalization_status <> 'normalized' order by block_time desc limit 50"),
+    rows("select wallet_id,mint,buy_signature,sell_signature,quantity,cost_basis_usd,net_proceeds_usd,realized_pnl_usd,closed_at from public.realized_trade_matches order by closed_at desc limit 500"),
+    fetchAll("select distinct on (wallet_id) wallet_id,accounting_version,event_count,unsupported_swap_count,unparsed_transaction_count,unmatched_sale_quantity,unknown_basis_sold_quantity,unmatched_transfer_out_quantity,status,warnings,created_at from public.accounting_reconciliation order by wallet_id,created_at desc", [], 1000, 100000),
   ]);
 
-  for (const [label, result] of [
-    ["Missing quote samples", quoteSamples], ["Missing fee samples", feeSamples],
-    ["Unsupported swap samples", swapSamples], ["Missing price samples", priceSamples],
-    ["Unknown basis samples", basisSamples], ["Unnormalized transaction samples", unparsedSamples],
-    ["Realized matches", matchRows],
-  ]) checked(label, result);
-
-  const wallets = walletRows.values;
-  const walletById = new Map(wallets.map((w) => [w.id, w.address]));
+  const wallets = walletsResult.rows;
+  const walletById = new Map(wallets.map((wallet) => [wallet.id, wallet.address]));
   const statusCounts = {};
-  for (const wallet of wallets) statusCounts[wallet.sync_status] = (statusCounts[wallet.sync_status] ?? 0) + 1;
-
-  const latest = new Map();
-  for (const row of reconciliationRows.values) {
-    if (!latest.has(row.wallet_id)) latest.set(row.wallet_id, row);
+  for (const wallet of wallets) {
+    const status = wallet.sync_status ?? "unknown";
+    statusCounts[status] = (statusCounts[status] ?? 0) + 1;
   }
+
+  const latestReconciliation = new Map(reconciliationRows.rows.map((row) => [row.wallet_id, row]));
   const unreconciled = wallets.filter((wallet) => {
-    const report = latest.get(wallet.id);
-    return !report || report.status !== "complete";
+    const result = latestReconciliation.get(wallet.id);
+    return !result || result.status !== "complete";
   }).map((wallet) => {
-    const report = latest.get(wallet.id);
+    const result = latestReconciliation.get(wallet.id);
     return {
       address: wallet.address,
       syncStatus: wallet.sync_status,
       historyComplete: wallet.history_complete,
-      reconciliationStatus: report?.status ?? "missing",
-      eventCount: report?.event_count ?? 0,
-      unsupportedSwapCount: report?.unsupported_swap_count ?? 0,
-      unparsedTransactionCount: report?.unparsed_transaction_count ?? 0,
-      unmatchedSaleQuantity: report?.unmatched_sale_quantity ?? "0",
-      unknownBasisSoldQuantity: report?.unknown_basis_sold_quantity ?? "0",
-      unmatchedTransferOutQuantity: report?.unmatched_transfer_out_quantity ?? "0",
-      warnings: report?.warnings ?? ["No accounting reconciliation record found."],
+      reconciliationStatus: result?.status ?? "missing",
+      eventCount: result?.event_count ?? 0,
+      unsupportedSwapCount: result?.unsupported_swap_count ?? 0,
+      unparsedTransactionCount: result?.unparsed_transaction_count ?? 0,
+      unmatchedSaleQuantity: result?.unmatched_sale_quantity ?? "0",
+      unknownBasisSoldQuantity: result?.unknown_basis_sold_quantity ?? "0",
+      unmatchedTransferOutQuantity: result?.unmatched_transfer_out_quantity ?? "0",
+      warnings: result?.warnings ?? ["No accounting reconciliation record found."],
     };
   });
 
-  const evidence = [["wallet_address", "record_type", "mint", "quantity", "signature", "solscan_url", "accounting_note"]];
-  for (const row of quoteSamples.data ?? []) evidence.push([
+  const evidence = [[
+    "wallet_address","record_type","mint","quantity","signature","solscan_url","accounting_note"
+  ]];
+  for (const row of quoteSamples) evidence.push([
     walletById.get(row.wallet_id) ?? row.wallet_id, row.kind, row.mint, row.token_amount,
     row.signature, explorer(row.signature), "Missing historical USD quote; proceeds or acquisition basis cannot be treated as fully priced.",
   ]);
-  for (const row of feeSamples.data ?? []) evidence.push([
+  for (const row of feeSamples) evidence.push([
     walletById.get(row.wallet_id) ?? row.wallet_id, row.kind, row.mint, row.token_amount,
     row.signature, explorer(row.signature), "Missing USD fee conversion; net proceeds or acquisition cost may be incomplete.",
   ]);
-  for (const row of swapSamples.data ?? []) evidence.push([
+  for (const row of unsupportedSamples) evidence.push([
     walletById.get(row.wallet_id) ?? row.wallet_id, "unsupported_swap", row.mint, row.token_amount,
     row.signature, explorer(row.signature), "Unsupported token-to-token or multi-leg swap excluded from FIFO.",
   ]);
-  for (const row of unparsedSamples.data ?? []) evidence.push([
-    walletById.get(row.wallet_id) ?? row.wallet_id, "normalization_" + row.normalization_status, "",
-    "", row.signature, explorer(row.signature), row.normalization_reason ?? "No parser diagnostic was recorded.",
+  for (const row of unparsedSamples) evidence.push([
+    walletById.get(row.wallet_id) ?? row.wallet_id, "normalization_" + row.normalization_status,
+    "", "", row.signature, explorer(row.signature),
+    row.normalization_reason ?? "No parser diagnostic was recorded.",
   ]);
-  for (const row of matchRows.data ?? []) {
+  for (const match of matchSamples) {
     evidence.push([
-      walletById.get(row.wallet_id) ?? row.wallet_id, "buy_match", row.mint, row.quantity,
-      row.buy_signature, explorer(row.buy_signature), "FIFO entry; cost basis USD " + row.cost_basis_usd,
+      walletById.get(match.wallet_id) ?? match.wallet_id, "buy_match", match.mint, match.quantity,
+      match.buy_signature, explorer(match.buy_signature), "FIFO entry; cost basis USD " + match.cost_basis_usd,
     ]);
     evidence.push([
-      walletById.get(row.wallet_id) ?? row.wallet_id, "sell_match", row.mint, row.quantity,
-      row.sell_signature, explorer(row.sell_signature), "FIFO exit; net proceeds USD " + row.net_proceeds_usd + "; realized PnL USD " + row.realized_pnl_usd,
+      walletById.get(match.wallet_id) ?? match.wallet_id, "sell_match", match.mint, match.quantity,
+      match.sell_signature, explorer(match.sell_signature),
+      "FIFO exit; net proceeds USD " + match.net_proceeds_usd + "; realized PnL USD " + match.realized_pnl_usd,
     ]);
   }
 
   const report = {
     generatedAt: new Date().toISOString(),
-    database: new URL(url).host,
+    database: new URL(databaseUrl).host,
     trackedWallets: wallets.length,
     walletSyncStatus: statusCounts,
-    historyIncompleteWallets: wallets.filter((w) => !w.history_complete).map((w) => w.address),
+    historyIncompleteWallets: wallets.filter((wallet) => !wallet.history_complete).map((wallet) => wallet.address),
     accountingQuality: {
-      unsupportedSwapEvents: unsupported,
-      buySellEventsMissingHistoricalUsdQuote: missingQuotes,
-      buySellEventsMissingUsdFee: missingFees,
+      unsupportedSwapEvents,
+      buySellEventsMissingHistoricalUsdQuote: missingUsdQuotes,
+      buySellEventsMissingUsdFee: missingUsdFees,
       openPositionsMissingCurrentPrice: missingPrices,
       openPositionsWithUnknownAcquisitionBasis: unknownBasis,
-      successfulTransactionsNotNormalized: unparsed,
-      successfulTransactions: transactions,
-      normalizedActivityRows: swaps,
+      successfulTransactionsNotNormalized: unparsedTransactions,
+      successfulTransactions,
+      normalizedActivityRows,
       walletsWithIncompleteOrMissingReconciliation: unreconciled.length,
       reconciliationHistoryTruncated: reconciliationRows.capped,
-      reconciliationRowsInspected: reconciliationRows.values.length,
+      reconciliationRowsInspected: reconciliationRows.rows.length,
     },
     walletsWithIncompleteOrMissingReconciliation: unreconciled,
     solscanEvidence: {
@@ -221,110 +221,133 @@ async function audit() {
       requiresManualOnChainCrossCheck: true,
       recentMatchSampleLimit: 500,
       missingDataSampleLimit: 50,
-      note: "Explorer links are evidence only. This report does not claim independent Solscan API verification.",
+      note: "Explorer links are evidence only. Automated Solscan API comparison requires SOLSCAN_API_KEY and the verify-chain command.",
     },
     samples: {
-      missingHistoricalUsdQuotes: quoteSamples.data ?? [],
-      missingUsdFees: feeSamples.data ?? [],
-      unsupportedSwaps: swapSamples.data ?? [],
-      openPositionsMissingPrice: priceSamples.data ?? [],
-      openPositionsUnknownBasis: basisSamples.data ?? [],
-      successfulTransactionsNotNormalized: unparsedSamples.data ?? [],
-      realizedTradeMatches: matchRows.data ?? [],
+      missingHistoricalUsdQuotes: quoteSamples,
+      missingUsdFees: feeSamples,
+      unsupportedSwaps: unsupportedSamples,
+      openPositionsMissingPrice: priceSamples,
+      openPositionsUnknownBasis: basisSamples,
+      successfulTransactionsNotNormalized: unparsedSamples,
+      realizedTradeMatches: matchSamples,
       realizedTradeMatchesLimit: 500,
     },
   };
+
   await mkdir(resolve("reports"), { recursive: true });
   await writeFile(resolve("reports/accounting-audit.json"), JSON.stringify(report, null, 2) + "\n");
-  await writeFile(resolve("reports/solscan-reconciliation.csv"),
-    evidence.map((row) => row.map(csv).join(",")).join("\n") + "\n");
+  await writeFile(
+    resolve("reports/solscan-reconciliation.csv"),
+    evidence.map((row) => row.map(csvCell).join(",")).join("\n") + "\n",
+  );
   console.log(JSON.stringify(report, null, 2));
 }
 
 async function backfill() {
-  const db = dbClient();
   const args = process.argv.slice(3);
   const full = args.includes("--full");
   const dryRun = args.includes("--dry-run");
   const maxArg = args.find((item) => item.startsWith("--max-rounds="));
   const maxRounds = Math.max(1, Math.min(10000, Number(maxArg?.split("=")[1] ?? 1000)));
-  const walletRows = await rows(db, "tracked_wallets", "id,address,history_complete,sync_status");
-  const wallets = walletRows.values;
-  if (!wallets.length) return console.log("No tracked wallets exist in Supabase.");
 
-  const activeRows = await rows(db, "ingestion_jobs", "id,wallet_id,job_type,status", {
-    filter: (q) => q.in("job_type", ["wallet_sync", "wallet_refresh"]).in("status", ["queued", "processing"]),
-  });
-  const activeWallets = new Set(activeRows.values.map((job) => job.wallet_id));
-  const runJobIds = new Set(activeRows.values.map((job) => job.id));
-  if (full && activeRows.values.length) stop("Full history replay refused: active wallet jobs exist. Drain them first.");
+  const walletRows = await fetchAll(
+    "select id,address,history_complete,sync_status from public.tracked_wallets order by id",
+  );
+  const wallets = walletRows.rows;
+  if (!wallets.length) return console.log("No tracked wallets exist in Neon.");
+
+  const activeRows = await rows(
+    "select id,wallet_id,job_type,status from public.ingestion_jobs where job_type in ('wallet_sync','wallet_refresh') and status in ('queued','processing')",
+  );
+  const activeWallets = new Set(activeRows.map((job) => job.wallet_id));
+  const runJobIds = new Set(activeRows.map((job) => job.id));
+  if (full && activeRows.length) stop("Full history replay refused: active wallet jobs exist. Drain them first.");
 
   if (full && !dryRun) {
-    for (let i = 0; i < wallets.length; i += 500) {
-      const ids = wallets.slice(i, i + 500).map((wallet) => wallet.id);
-      checked("Reset full-history cursors", await db.from("tracked_wallets").update({
-        sync_cursor: null, latest_signature: null, refresh_cursor: null,
-        refresh_newest_signature: null, last_refresh_at: null,
-        indexed_transactions: 0, history_complete: false, sync_status: "queued",
-        last_error: null, updated_at: new Date().toISOString(),
-      }).in("id", ids));
+    for (let index = 0; index < wallets.length; index += 500) {
+      const ids = wallets.slice(index, index + 500).map((wallet) => wallet.id);
+      await rows(
+        "update public.tracked_wallets set sync_cursor=null,latest_signature=null,refresh_cursor=null,refresh_newest_signature=null,last_refresh_at=null,indexed_transactions=0,history_complete=false,sync_status='queued',last_error=null,updated_at=now() where id = any($1::uuid[]) returning id",
+        [ids],
+      );
     }
   }
 
   const plan = wallets.filter((wallet) => !activeWallets.has(wallet.id)).map((wallet) => ({
-    wallet, type: full || !wallet.history_complete ? "wallet_sync" : "wallet_refresh",
+    wallet,
+    type: full || !wallet.history_complete ? "wallet_sync" : "wallet_refresh",
   }));
   if (dryRun) {
-    console.log(JSON.stringify({ mode: full ? "full-history" : "incremental-refresh", wallets: wallets.length,
-      jobsToQueue: plan.map(({ wallet, type }) => ({ address: wallet.address, type })) }, null, 2));
+    console.log(JSON.stringify({
+      mode: full ? "full-history" : "incremental-refresh",
+      trackedWallets: wallets.length,
+      jobsToQueue: plan.map(({ wallet, type }) => ({ address: wallet.address, type })),
+    }, null, 2));
     return;
   }
 
   let queued = 0;
   for (const { wallet, type } of plan) {
-    const inserted = await db.from("ingestion_jobs").insert({
-      wallet_id: wallet.id, job_type: type, status: "queued", attempts: 0,
-      progress: { mode: type === "wallet_sync" ? "backfill" : "refresh", requestedBy: "accounting-ops" },
-    }).select("id").single();
-    if (inserted.error?.code === "23505") continue;
-    checked("Queue wallet " + wallet.address, inserted);
-    runJobIds.add(inserted.data.id);
-    queued += 1;
+    const inserted = await rows(
+      "insert into public.ingestion_jobs(wallet_id,job_type,status,attempts,progress) values ($1,$2,'queued',0,$3::jsonb) on conflict do nothing returning id",
+      [wallet.id, type, JSON.stringify({ mode: type === "wallet_sync" ? "backfill" : "refresh", requestedBy: "accounting-ops" })],
+    );
+    if (inserted[0]?.id) {
+      runJobIds.add(inserted[0].id);
+      queued += 1;
+    }
   }
-  console.log(JSON.stringify({ mode: full ? "full-history" : "incremental-refresh", trackedWallets: wallets.length,
-    queuedJobs: queued, skippedAlreadyActive: activeRows.values.length }, null, 2));
+  console.log(JSON.stringify({
+    mode: full ? "full-history" : "incremental-refresh",
+    trackedWallets: wallets.length,
+    queuedJobs: queued,
+    skippedAlreadyActive: activeRows.length,
+  }, null, 2));
 
   const base = (process.env.TRADER_ARENA_BASE_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/+$/, "");
   const secret = process.env.CRON_SECRET;
-  if (!base || !secret) stop("Set TRADER_ARENA_BASE_URL and CRON_SECRET; the worker must be reachable.");
+  if (!base || !secret) stop("Set TRADER_ARENA_BASE_URL and CRON_SECRET; the Neon-backed worker must be reachable.");
+
   let processed = 0;
   let rounds = 0;
   for (; rounds < maxRounds; rounds += 1) {
     const response = await fetch(base + "/api/jobs/sync", {
-      headers: { authorization: "Bearer " + secret, accept: "application/json" }, cache: "no-store",
+      headers: { authorization: "Bearer " + secret, accept: "application/json" },
+      cache: "no-store",
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.ok !== true) stop("Worker returned HTTP " + response.status + ": " + (data.error ?? "unknown error"));
+    if (!response.ok || data.ok !== true) {
+      stop("Worker returned HTTP " + response.status + ": " + (data.error ?? "unknown error"));
+    }
     const current = Number(data.processed ?? 0);
     processed += current;
     if (current === 0) break;
-    if ((rounds + 1) % 10 === 0) console.log("Worker rounds: " + (rounds + 1) + "; processed page jobs: " + processed);
+    if ((rounds + 1) % 10 === 0) {
+      console.log("Worker rounds: " + (rounds + 1) + "; processed page jobs: " + processed);
+    }
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 150));
   }
 
-  const pending = await count(db, "ingestion_jobs", (q) =>
-    q.in("job_type", ["wallet_sync", "wallet_refresh"]).in("status", ["queued", "processing"]));
-  const failed = runJobIds.size
-    ? await count(db, "ingestion_jobs", (q) => q.in("id", [...runJobIds]).eq("status", "failed"))
+  const pendingJobs = await count(
+    "select count(*)::text as count from public.ingestion_jobs where job_type in ('wallet_sync','wallet_refresh') and status in ('queued','processing')",
+  );
+  const failedJobs = runJobIds.size
+    ? await count(
+        "select count(*)::text as count from public.ingestion_jobs where id = any($1::uuid[]) and status = 'failed'",
+        [[...runJobIds]],
+      )
     : 0;
-  console.log(JSON.stringify({ rounds, processedJobs: processed, pendingJobs: pending, failedJobs: failed,
-    reachedMaxRounds: rounds >= maxRounds }, null, 2));
-  if (pending || failed || rounds >= maxRounds) {
+  console.log(JSON.stringify({
+    rounds, processedJobs: processed, pendingJobs, failedJobs,
+    reachedMaxRounds: rounds >= maxRounds,
+  }, null, 2));
+  if (pendingJobs || failedJobs || rounds >= maxRounds) {
     process.exitCode = 2;
     return;
   }
   await audit();
 }
-
 
 function tokenSideBalances(entries, owner, mint) {
   if (!Array.isArray(entries)) return null;
@@ -380,7 +403,6 @@ async function fetchHeliusTransaction(signature, apiKey) {
   return payload.result ?? null;
 }
 
-
 async function fetchSolscanTransaction(signature, apiKey) {
   const requestUrl = new URL("https://pro-api.solscan.io/v2.0/transaction/detail");
   requestUrl.searchParams.set("tx", signature);
@@ -428,7 +450,6 @@ function parseSolscanFeeLamports(data) {
 }
 
 async function verifyChain() {
-  const db = dbClient();
   const apiKey = process.env.HELIUS_API_KEY;
   if (!apiKey) stop("Set HELIUS_API_KEY before running the independent chain audit.");
   const args = process.argv.slice(3);
@@ -437,18 +458,20 @@ async function verifyChain() {
   if (withSolscan && !solscanKey) stop("Set SOLSCAN_API_KEY before using --with-solscan.");
   const limitArg = args.find((item) => item.startsWith("--limit="));
   const limit = Math.max(1, Math.min(200, Number(limitArg?.split("=")[1] ?? 50)));
-  const [walletRows, eventResult, matchResult] = await Promise.all([
-    rows(db, "tracked_wallets", "id,address"),
-    db.from("swaps").select("wallet_id,signature,kind,mint,token_amount,block_time")
-      .in("kind", ["buy", "sell", "transfer_in", "transfer_out"])
-      .order("block_time", { ascending: false }).limit(limit),
-    db.from("realized_trade_matches").select("wallet_id,mint,quantity,entry_unit_cost_usd,cost_basis_usd,gross_proceeds_usd,exit_fee_usd,net_proceeds_usd,realized_pnl_usd,buy_signature,sell_signature,closed_at")
-      .order("closed_at", { ascending: false }).limit(Math.min(limit * 2, 400)),
+
+  const [walletRows, events, matchRows] = await Promise.all([
+    rows("select id,address from public.tracked_wallets"),
+    rows(
+      "select wallet_id,signature,kind,mint,token_amount,block_time from public.swaps where kind in ('buy','sell','transfer_in','transfer_out') order by block_time desc limit $1",
+      [limit],
+    ),
+    rows(
+      "select wallet_id,mint,quantity,entry_unit_cost_usd,cost_basis_usd,gross_proceeds_usd,exit_fee_usd,net_proceeds_usd,realized_pnl_usd,buy_signature,sell_signature,closed_at from public.realized_trade_matches order by closed_at desc limit $1",
+      [Math.min(limit * 2, 400)],
+    ),
   ]);
-  checked("Read normalized events for chain audit", eventResult);
-  checked("Read realized matches for PnL arithmetic audit", matchResult);
-  const events = eventResult.data ?? [];
-  const fifoMathChecks = (matchResult.data ?? []).map((match) => {
+
+  const fifoMathChecks = matchRows.map((match) => {
     const quantity = decimalToRaw(match.quantity, 24);
     const unitCost = decimalToRaw(match.entry_unit_cost_usd, 24);
     const costBasis = decimalToRaw(match.cost_basis_usd, 24);
@@ -462,14 +485,13 @@ async function verifyChain() {
         status: "inconclusive",
         buySignature: match.buy_signature,
         sellSignature: match.sell_signature,
-        reason: "One or more FIFO match amounts are missing or exceed the 24-decimal unit-cost precision.",
+        reason: "One or more FIFO match amounts are missing or exceed 24-decimal unit-cost precision.",
       };
     }
     const scale = 10n ** 24n;
     const expectedBasis = (unitCost * quantity) / scale;
     const expectedNet = grossProceeds - exitFee;
     const expectedPnl = expectedNet - costBasis;
-    // Match money at 24 decimals; NUMERIC(38,18) columns round to 18 decimals.
     const near = (left, right) => (left >= right ? left - right : right - left) <= 1000000n;
     const basisOk = near(expectedBasis, costBasis);
     const netOk = near(expectedNet, netProceeds);
@@ -485,27 +507,38 @@ async function verifyChain() {
       solscanSellUrl: explorer(match.sell_signature),
     };
   });
-  const walletById = new Map(walletRows.values.map((wallet) => [wallet.id, wallet.address]));
+
+  const walletById = new Map(walletRows.map((wallet) => [wallet.id, wallet.address]));
   const signatures = [...new Set(events.map((event) => event.signature))];
   const storedTransactions = signatures.length
-    ? checked("Read stored transaction fees", await db.from("transactions")
-        .select("wallet_id,signature,fee_lamports").in("signature", signatures)).data ?? []
+    ? await rows(
+        "select wallet_id,signature,fee_lamports from public.transactions where signature = any($1::text[])",
+        [signatures],
+      )
     : [];
-  const feeByKey = new Map(storedTransactions.map((row) => [row.wallet_id + ":" + row.signature, row.fee_lamports]));
+  const feeByKey = new Map(storedTransactions.map((row) => [
+    row.wallet_id + ":" + row.signature,
+    row.fee_lamports,
+  ]));
   const results = [];
 
   for (let index = 0; index < events.length; index += 1) {
     const event = events[index];
     const owner = walletById.get(event.wallet_id);
     if (!owner) {
-      results.push({ signature: event.signature, status: "inconclusive", solscanStatus: withSolscan ? "inconclusive" : "not_requested", reason: "Tracked wallet address is missing." });
+      results.push({
+        signature: event.signature, status: "inconclusive",
+        solscanStatus: withSolscan ? "inconclusive" : "not_requested",
+        reason: "Tracked wallet address is missing.",
+      });
       continue;
     }
     try {
       const transaction = await fetchHeliusTransaction(event.signature, apiKey);
       if (!transaction?.meta) {
         results.push({
-          walletAddress: owner, signature: event.signature, status: "inconclusive",
+          walletAddress: owner, signature: event.signature,
+          status: "inconclusive",
           solscanStatus: withSolscan ? "inconclusive" : "not_requested",
           reason: "Helius did not return transaction metadata.",
           solscanUrl: explorer(event.signature),
@@ -603,6 +636,7 @@ async function verifyChain() {
         solscanUrl: explorer(event.signature),
       });
     }
+
     if (index + 1 < events.length) {
       await new Promise((resolvePromise) => setTimeout(resolvePromise, withSolscan ? 300 : 120));
     }
@@ -610,6 +644,7 @@ async function verifyChain() {
 
   const summary = {
     generatedAt: new Date().toISOString(),
+    database: new URL(databaseUrl).host,
     provider: "Helius getTransaction JSON-RPC" + (withSolscan ? " + Solscan Pro API" : ""),
     solscanApiRequested: withSolscan,
     sampleSize: events.length,
@@ -632,6 +667,7 @@ async function verifyChain() {
       : "Solscan API was not requested. Explorer links are supplied for manual review.",
     results,
   };
+
   await mkdir(resolve("reports"), { recursive: true });
   await writeFile(resolve("reports/chain-reconciliation.json"), JSON.stringify(summary, null, 2) + "\n");
   console.log(JSON.stringify(summary, null, 2));
@@ -649,9 +685,14 @@ async function main() {
   if (command === "audit") return audit();
   if (command === "verify-chain") return verifyChain();
   if (command === "backfill") return backfill();
-  console.log("Commands: verify | audit | verify-chain [--limit=N] | backfill [--dry-run] [--max-rounds=N] | backfill --full");
+  console.log("Commands: verify | audit | verify-chain [--limit=N] [--with-solscan] | backfill [--dry-run] [--max-rounds=N] | backfill --full");
 }
-main().catch((error) => {
+
+try {
+  await main();
+} catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
-});
+} finally {
+  if (pool) await pool.end();
+}
