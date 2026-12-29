@@ -17,7 +17,8 @@
     "accounting:verify": "node scripts/accounting-ops.mjs verify",
     "accounting:audit": "node scripts/accounting-ops.mjs audit",
     "accounting:backfill": "node scripts/accounting-ops.mjs backfill",
-    "accounting:full-backfill": "node scripts/accounting-ops.mjs backfill --full"
+    "accounting:full-backfill": "node scripts/accounting-ops.mjs backfill --full",
+    "accounting:verify-chain": "node scripts/accounting-ops.mjs verify-chain"
   },
   "dependencies": {
     "@blixtrade/solana-wallet-tracker": "github:blixtrade/solana-wallet-tracker#6b3b2955623b9b09f3c99890d4cf87941c7c6d94",
