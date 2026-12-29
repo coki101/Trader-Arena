@@ -1,4 +1,4 @@
-# Repository audit
+> Historical source-selection audit from 2026-12-29. Supabase was the planned persistence/auth layer at the time of this audit. The application has since moved to Neon PostgreSQL and server-verified SIWS; see docs/architecture.md and docs/authentication.md for current architecture.\n\n# Repository audit
 
 **Audit date:** 2026-12-29  
 **Destination:** https://github.com/coki101/Trader-Arena  
