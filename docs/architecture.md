@@ -2,50 +2,52 @@
 
 ## Shape
 
-Trader Arena is a modular monolith. Next.js App Router hosts the UI and typed route handlers. Supabase PostgreSQL is the source of truth. A scheduled route drains a small Postgres-backed ingestion queue. The app does not deploy independent services until measured load requires them.
+Trader Arena is a modular monolith. Next.js App Router hosts the UI and server route handlers. Neon PostgreSQL is the source of truth. A scheduled route drains a small Postgres-backed ingestion queue. The app does not deploy independent services until measured load requires them.
 
-Browser
-  ├─ Solana Wallet Standard / Solana Kit
-  └─ Supabase Web3 sign-in (message signature; no transaction)
-        |
-        v
-Next.js App Router
-  ├─ UI: dashboard, watchlist, leaderboard, wallet profile, calls
-  ├─ API: auth-bound wallet tracking, public read endpoints
-  ├─ Providers: Helius history, Birdeye historical marks
-  └─ Modules
-       ├─ ingestion: Postgres job -> Helius page -> normalizer
-       ├─ accounting: persisted buys/sells -> FIFO lots
-       └─ reputation: sample/coverage gates -> versioned score
-        |
-        v
-Supabase PostgreSQL
-  ├─ auth-linked profiles and connected wallets
-  ├─ tracked wallets, watchlists, transactions, swaps
-  ├─ positions, lots, metrics and score snapshots
-  ├─ Alpha Calls / battles / social schema
-  └─ ingestion jobs, cursors and audit logs
+    Browser
+      ├─ Solana Wallet Standard / Solana Kit
+      └─ signs a SIWS challenge (no transaction)
+            |
+            v
+    Next.js App Router
+      ├─ Auth API: issue nonce, verify signature, manage HttpOnly session
+      ├─ UI: dashboard, watchlist, leaderboard, wallet profile, calls, battles
+      ├─ API: server-authorized wallet tracking and public reads
+      └─ Modules
+           ├─ ingestion: Neon job -> Helius page -> normalizer
+           ├─ accounting: persisted buys/sells -> FIFO lots -> realized matches
+           └─ reputation: sample/coverage gates -> versioned score
+            |
+            v
+    Neon PostgreSQL
+      ├─ profiles, connected wallets and wallet sessions
+      ├─ tracked wallets, watchlists, transactions and swaps
+      ├─ positions, lots, matches, valuations and metrics
+      ├─ Alpha Calls, Battles and social schema
+      └─ ingestion jobs, cursors and audit logs
 
 ## Boundaries
 
-- Browser code receives only the Supabase public URL/anon key and public read APIs.
-- The Supabase service-role key, Helius key, Birdeye key and cron secret are server-only.
+- Browser code never connects directly to Neon. All SQL runs in server-only Next.js modules.
+- Runtime queries use the pooled DATABASE_URL; migrations and data transfer use DATABASE_URL_UNPOOLED.
 - Wallet signatures authenticate an address; Trader Arena never asks for seed phrases, private keys or token approvals.
+- SIWS challenges are single use, short lived and consumed atomically when a signature is verified.
+- A raw session token is stored only in an HttpOnly cookie; Neon stores its SHA-256 hash.
 - Public wallet activity is indexed from chain data. A wallet address is not proof of a real-world identity.
-- Helius transaction parsing is an external-data boundary. Every record is keyed by wallet and signature, deduplicated and stored with the original timestamp.
+- Helius transaction parsing is an external-data boundary. Every record is keyed by wallet and signature, deduplicated and stored with its original timestamp.
 - Unknown basis and unsupported swap routes remain explicit. They are not zero-valued trades.
 
-## Persistence strategy
+## Persistence and authorization
 
-Use Supabase JS for server-side access and SQL migrations for the schema. Do not mix Prisma, Drizzle or direct pg pools into the app. A service-role Supabase client is used only after request JWT verification and explicit authorization checks in API handlers. Public read policies still exist for direct Supabase usage; service-role calls must not be treated as automatically authorized user actions.
+Neon Postgres is accessed through @neondatabase/serverless in server-only modules. The schema does not expose a browser Data API or public database credentials. Public reads and user-scoped writes are implemented by Next.js API handlers with explicit SQL authorization conditions. The runtime does not rely on Supabase Auth, Supabase RLS roles or a Supabase service-role client.
+
+Neon is a managed Postgres service, not an identity provider. Wallet identity is implemented separately by SIWS signature verification and a server-managed session table.
 
 ## Provider interfaces
 
 - fetchWalletHistory(address, paginationToken) obtains one Helius history page.
 - getHistoricalTokenUsd(mint, timestamp) obtains a minute-bucket historical Birdeye USD mark.
 - parseWalletTx(tx, address) classifies raw transaction balance deltas through the pinned Blixtrade parser.
-
-Hyperliquid is intentionally not implemented in the initial release. The provider layout allows another chain/exchange adapter later without changing product modules.
 
 ## Failure behaviour
 
