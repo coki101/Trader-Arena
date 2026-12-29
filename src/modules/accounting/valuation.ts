@@ -1,4 +1,4 @@
-import { getAdminSupabase } from "@/lib/supabase/admin";
+import { query } from "@/lib/db/neon";
 import { fetchSolanaTokenPrices } from "@/providers/dexscreener";
 import {
   decimalAdd, decimalCompare, decimalDiv, decimalMax, decimalMul, decimalSub,
@@ -20,7 +20,6 @@ export async function valueWalletPortfolio(
   positions: PositionResult[],
   realizedPnlUsd: string,
 ): Promise<PortfolioValuation> {
-  const db = getAdminSupabase();
   const open = positions.filter((position) => decimalCompare(position.quantity, "0.00000000000000000001") > 0);
   const { prices, warnings } = await fetchSolanaTokenPrices(open.map((position) => position.mint));
   const observedAt = new Date().toISOString();
@@ -34,50 +33,53 @@ export async function valueWalletPortfolio(
     knownCostBasisUsd = decimalAdd(knownCostBasisUsd, position.knownCostBasisUsd);
     unknownBasisQuantity = decimalAdd(unknownBasisQuantity, position.unknownBasisQuantity);
     const price = prices.get(position.mint);
+
     if (!price) {
       unpricedPositionCount += 1;
       warnings.push(`Missing market price: ${position.mint}`);
-      const { error } = await db.from("trading_positions").update({
-        current_price_usd: null,
-        current_price_source: null,
-        current_price_observed_at: null,
-        unrealized_pnl_usd: null,
-      }).eq("wallet_id", walletId).eq("mint", position.mint);
-      if (error) throw new Error(`Could not clear stale position valuation: ${error.message}`);
+      await query(
+        `update public.trading_positions
+         set current_price_usd = null, current_price_source = null,
+             current_price_observed_at = null, unrealized_pnl_usd = null
+         where wallet_id = $1 and mint = $2`,
+        [walletId, position.mint],
+      );
       continue;
     }
 
     const marketValue = decimalMul(position.quantity, String(price.priceUsd));
     const knownQuantity = decimalMax("0", decimalSub(position.quantity, position.unknownBasisQuantity));
-    const unrealized = decimalSub(decimalMul(knownQuantity, String(price.priceUsd)), position.knownCostBasisUsd);
+    const unrealized = decimalSub(
+      decimalMul(knownQuantity, String(price.priceUsd)),
+      position.knownCostBasisUsd,
+    );
     totalValueUsd = decimalAdd(totalValueUsd, marketValue);
     unrealizedPnlUsd = decimalAdd(unrealizedPnlUsd, unrealized);
 
-    const { error: positionError } = await db.from("trading_positions").update({
-      current_price_usd: String(price.priceUsd),
-      current_price_source: price.source,
-      current_price_observed_at: price.observedAt,
-      unrealized_pnl_usd: unrealized,
-    }).eq("wallet_id", walletId).eq("mint", position.mint);
-    if (positionError) throw new Error(`Could not persist position valuation: ${positionError.message}`);
+    await query(
+      `update public.trading_positions
+       set current_price_usd = $3, current_price_source = $4,
+           current_price_observed_at = $5, unrealized_pnl_usd = $6,
+           updated_at = now()
+       where wallet_id = $1 and mint = $2`,
+      [walletId, position.mint, String(price.priceUsd), price.source, price.observedAt, unrealized],
+    );
 
-    const { error: metadataError } = await db.from("token_metadata").upsert({
-      mint: price.mint,
-      symbol: price.symbol,
-      name: price.name,
-      source: price.source,
-      updated_at: observedAt,
-    }, { onConflict: "mint" });
-    if (metadataError) throw new Error(`Could not persist token metadata: ${metadataError.message}`);
+    await query(
+      `insert into public.token_metadata(mint, symbol, name, source, updated_at)
+       values ($1, $2, $3, $4, $5)
+       on conflict (mint) do update set
+         symbol = excluded.symbol, name = excluded.name,
+         source = excluded.source, updated_at = excluded.updated_at`,
+      [price.mint, price.symbol, price.name, price.source, observedAt],
+    );
 
-    const { error: priceError } = await db.from("token_prices").upsert({
-      mint: price.mint,
-      observed_at: price.observedAt,
-      price_usd: String(price.priceUsd),
-      source: price.source,
-      granularity_seconds: 0,
-    }, { onConflict: "mint,observed_at,source" });
-    if (priceError) throw new Error(`Could not persist token price: ${priceError.message}`);
+    await query(
+      `insert into public.token_prices(mint, observed_at, price_usd, source, granularity_seconds)
+       values ($1, $2, $3, $4, 0)
+       on conflict (mint, observed_at, source) do update set price_usd = excluded.price_usd`,
+      [price.mint, price.observedAt, String(price.priceUsd), price.source],
+    );
 
     if (decimalCompare(position.unknownBasisQuantity, "0") > 0) {
       warnings.push(`Unknown acquisition cost: ${position.mint}`);
@@ -88,29 +90,39 @@ export async function valueWalletPortfolio(
     ? "unavailable"
     : unpricedPositionCount === 0 ? "complete" : prices.size === 0 ? "unavailable" : "partial";
   const snapshotDay = observedAt.slice(0, 10);
-  const snapshot = {
-    wallet_id: walletId,
-    captured_at: observedAt,
-    snapshot_day: snapshotDay,
-    total_value_usd: open.length === 0 || prices.size === 0 ? null : totalValueUsd,
-    realized_pnl_usd: realizedPnlUsd,
-    unrealized_pnl_usd: open.length === 0 || prices.size === 0 ? null : unrealizedPnlUsd,
-    known_cost_basis_usd: knownCostBasisUsd,
-    unknown_basis_quantity: unknownBasisQuantity,
-    unpriced_position_count: unpricedPositionCount,
-    valuation_status: valuationStatus,
-    source_version: "portfolio-valuation-v2-decimal",
-    metadata: {
-      priceProvider: "dexscreener",
-      pricedPositions: prices.size,
-      totalOpenPositions: open.length,
-      warnings,
-    },
-  };
-  const { error: snapshotError } = await db.from("portfolio_snapshots").upsert(snapshot, {
-    onConflict: "wallet_id,snapshot_day",
-  });
-  if (snapshotError) throw new Error(`Could not persist portfolio snapshot: ${snapshotError.message}`);
+  await query(
+    `insert into public.portfolio_snapshots(
+       wallet_id, captured_at, snapshot_day, total_value_usd, realized_pnl_usd,
+       unrealized_pnl_usd, known_cost_basis_usd, unknown_basis_quantity,
+       unpriced_position_count, valuation_status, source_version, metadata
+     )
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
+     on conflict (wallet_id, snapshot_day) do update set
+       captured_at = excluded.captured_at,
+       total_value_usd = excluded.total_value_usd,
+       realized_pnl_usd = excluded.realized_pnl_usd,
+       unrealized_pnl_usd = excluded.unrealized_pnl_usd,
+       known_cost_basis_usd = excluded.known_cost_basis_usd,
+       unknown_basis_quantity = excluded.unknown_basis_quantity,
+       unpriced_position_count = excluded.unpriced_position_count,
+       valuation_status = excluded.valuation_status,
+       source_version = excluded.source_version,
+       metadata = excluded.metadata`,
+    [
+      walletId, observedAt, snapshotDay,
+      open.length === 0 || prices.size === 0 ? null : totalValueUsd,
+      realizedPnlUsd,
+      open.length === 0 || prices.size === 0 ? null : unrealizedPnlUsd,
+      knownCostBasisUsd, unknownBasisQuantity, unpricedPositionCount,
+      valuationStatus, "portfolio-valuation-v2-decimal",
+      JSON.stringify({
+        priceProvider: "dexscreener",
+        pricedPositions: prices.size,
+        totalOpenPositions: open.length,
+        warnings,
+      }),
+    ],
+  );
 
   return {
     totalValueUsd: open.length === 0 || prices.size === 0 ? null : totalValueUsd,
