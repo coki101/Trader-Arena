@@ -69,3 +69,9 @@ The current public listing endpoints have fixed server-side limits (typically 50
 - Social feed, follow/unfollow, comments/reactions and notification mutation endpoints.
 - Battle result calculation and leaderboard.
 - Alpha Call cancellation or metadata-edit routes.
+
+
+## Portfolio accounting additions
+
+- `GET /api/wallets/{address}`: public wallet accounting metrics, open positions, recent normalized activity, latest portfolio snapshot, daily realized-PnL history, token metadata and latest reconciliation warnings.
+- `POST /api/wallets/{address}/sync`: authenticated request to enqueue a historical backfill or incremental wallet refresh. Existing active jobs are reused; duplicate queue inserts are rejected by the database's partial unique index.
