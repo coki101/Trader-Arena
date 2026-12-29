@@ -1,20 +1,24 @@
 import { env } from "@/env";
 
-const SOL_MINT = "So11111111111111111111111111111111111111112";
-const cache = new Map<number, { value: number | null; expiresAt: number }>();
+const cache = new Map<string, { value: number | null; expiresAt: number }>();
 
-export async function getHistoricalSolUsd(timestampSeconds: number): Promise<number | null> {
-  if (!env.BIRDEYE_API_KEY || !Number.isFinite(timestampSeconds) || timestampSeconds <= 0) {
+/**
+ * Historical USD mark sampled at the midpoint of the containing minute.
+ * Minute-level caching reduces provider requests while keeping the approximation explicit.
+ */
+export async function getHistoricalTokenUsd(mint: string, timestampSeconds: number): Promise<number | null> {
+  if (!env.BIRDEYE_API_KEY || !mint || !Number.isFinite(timestampSeconds) || timestampSeconds <= 0) {
     return null;
   }
 
-  const timestamp = Math.floor(timestampSeconds);
-  const cached = cache.get(timestamp);
+  const minute = Math.floor(timestampSeconds / 60);
+  const key = `${mint}:${minute}`;
+  const cached = cache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 
   const url = new URL("https://public-api.birdeye.so/defi/historical_price_unix");
-  url.searchParams.set("address", SOL_MINT);
-  url.searchParams.set("unixtime", String(timestamp));
+  url.searchParams.set("address", mint);
+  url.searchParams.set("unixtime", String(minute * 60 + 30));
 
   const response = await fetch(url, {
     headers: {
@@ -33,6 +37,10 @@ export async function getHistoricalSolUsd(timestampSeconds: number): Promise<num
   const raw = payload.data?.value ?? payload.data?.price;
   const value = Number(raw);
   const parsed = Number.isFinite(value) && value > 0 ? value : null;
-  cache.set(timestamp, { value: parsed, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
+  cache.set(key, { value: parsed, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
   return parsed;
+}
+
+export function getHistoricalSolUsd(timestampSeconds: number): Promise<number | null> {
+  return getHistoricalTokenUsd("So11111111111111111111111111111111111111112", timestampSeconds);
 }
