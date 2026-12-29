@@ -14,7 +14,7 @@ export async function GET() {
   try {
     const { data, error } = await getAdminSupabase()
       .from("trader_battles")
-      .select("id,title,period,starts_at,ends_at,status,scoring_method,created_at,creator:profiles(handle),participants:battle_participants(id,wallet:tracked_wallets(address,display_label))")
+      .select("id,title,period,starts_at,ends_at,status,scoring_method,created_at,creator:profiles(handle),participants:battle_participants(id,wallet:tracked_wallets(address,display_label)),results:battle_results(wallet_id,return_pct,max_drawdown_pct,score,rank,resolved_at)")
       .order("starts_at", { ascending: false })
       .limit(50);
     if (error) throw new Error(error.message);
