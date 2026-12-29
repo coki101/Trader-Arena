@@ -11,6 +11,12 @@ import { valueWalletPortfolio } from "@/modules/accounting/valuation";
 import { scoreTrader } from "@/modules/reputation/score";
 import { isSolanaAddress } from "@/modules/wallets/address";
 import { decimal, decimalCompare, decimalDiv, decimalMul } from "@/lib/decimal";
+import {
+  exactQuoteAmount,
+  exactTokenQuantity,
+  getWalletTokenBalanceDeltas,
+  hasUnsupportedMultiAssetChanges,
+} from "@/modules/ingestion/balance-deltas";
 
 type TrackedWallet = {
   id: string;
@@ -32,56 +38,6 @@ function numeric(value: unknown): number | null {
 
 function signatureOf(tx: HeliusTransaction): string | null {
   return tx.transaction?.signatures?.[0] ?? tx.signature ?? null;
-}
-
-function decimalString(value: unknown): string | null {
-  if (typeof value !== "number" && typeof value !== "string") return null;
-  if (typeof value === "number" && !Number.isFinite(value)) return null;
-  try { return decimal(value); } catch { return null; }
-}
-
-function hasMultipleWalletTokenMintsChanged(tx: HeliusTransaction, walletAddress: string): boolean {
-  const preEntries = tx.meta?.preTokenBalances;
-  const postEntries = tx.meta?.postTokenBalances;
-  if (!Array.isArray(preEntries) || !Array.isArray(postEntries)) return false;
-
-  function totals(entries: unknown[]): Map<string, { amount: bigint; decimals: number }> {
-    const result = new Map<string, { amount: bigint; decimals: number }>();
-    for (const raw of entries) {
-      if (!raw || typeof raw !== "object") continue;
-      const entry = raw as {
-        owner?: unknown;
-        mint?: unknown;
-        uiTokenAmount?: { amount?: unknown; decimals?: unknown };
-      };
-      if (entry.owner !== walletAddress || typeof entry.mint !== "string") continue;
-      const amount = entry.uiTokenAmount?.amount;
-      const decimals = entry.uiTokenAmount?.decimals;
-      if (typeof amount !== "string" || !/^\d+$/.test(amount) ||
-          typeof decimals !== "number" || !Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
-        continue;
-      }
-      const previous = result.get(entry.mint);
-      if (previous && previous.decimals !== decimals) continue;
-      result.set(entry.mint, {
-        amount: (previous?.amount ?? 0n) + BigInt(amount),
-        decimals,
-      });
-    }
-    return result;
-  }
-
-  const before = totals(preEntries);
-  const after = totals(postEntries);
-  const changedMints = new Set([...before.keys(), ...after.keys()]);
-  let changedCount = 0;
-  for (const mint of changedMints) {
-    const pre = before.get(mint);
-    const post = after.get(mint);
-    if ((post?.amount ?? 0n) !== (pre?.amount ?? 0n)) changedCount += 1;
-    if (changedCount > 1) return true;
-  }
-  return false;
 }
 
 async function quoteValueUsd(quote: string, amount: string, blockTime: number): Promise<string | null> {
@@ -414,10 +370,18 @@ export async function syncWalletPage(
       const signature = signatureOf(tx);
       if (!signature || !transactionIds.has(signature) || !isSuccessfulHeliusTransaction(tx)) continue;
 
-      if (hasMultipleWalletTokenMintsChanged(tx, wallet.address)) {
+      const balanceDeltas = getWalletTokenBalanceDeltas(tx, wallet.address);
+      if (balanceDeltas.invalid) {
+        normalizationOutcomes.set(signature, {
+          status: "invalid_data",
+          reason: "Wallet token balances are missing or inconsistent; exact token quantities cannot be reconstructed.",
+        });
+        continue;
+      }
+      if (hasUnsupportedMultiAssetChanges(balanceDeltas)) {
         normalizationOutcomes.set(signature, {
           status: "unsupported_type",
-          reason: "Multiple wallet-owned token mints changed in one transaction; the single-leg parser cannot safely account for this swap.",
+          reason: "Multiple non-quote token mints changed in one transaction; the single-leg parser cannot safely account for this swap.",
         });
         continue;
       }
@@ -460,22 +424,44 @@ export async function syncWalletPage(
         continue;
       }
 
-      const amount = decimalString(parsed.tokenAmount);
-      const quoteAmount = decimalString(parsed.quoteAmount);
       const mint = typeof parsed.mint === "string" ? parsed.mint : "";
-      if (!amount || decimalCompare(amount, "0") <= 0 || !isSolanaAddress(mint)) {
+      if (!isSolanaAddress(mint)) {
         normalizationOutcomes.set(signature, {
           status: "invalid_data",
-          reason: "Parser returned an invalid token amount or mint address.",
+          reason: "Parser returned an invalid token mint address.",
+        });
+        continue;
+      }
+
+      const amount = exactTokenQuantity(balanceDeltas, mint, kind);
+      if (!amount || decimalCompare(amount, "0") <= 0) {
+        normalizationOutcomes.set(signature, {
+          status: "invalid_data",
+          reason: "Could not reconstruct the parsed token quantity from raw integer balance deltas.",
         });
         continue;
       }
 
       const quoteAsset = typeof parsed.quote === "string" ? parsed.quote.toUpperCase() : "";
+      const quoteAmount = quoteAsset
+        ? exactQuoteAmount(tx, balanceDeltas, wallet.address, quoteAsset, kind)
+        : null;
+      if (quoteAsset && quoteAmount === null) {
+        normalizationOutcomes.set(signature, {
+          status: "invalid_data",
+          reason: "Could not reconstruct the quote quantity from raw integer token/lamport balance deltas.",
+        });
+        continue;
+      }
       const valueUsd = quoteAsset && quoteAmount !== null
         ? await quoteValueUsd(quoteAsset, quoteAmount, blockTime)
         : null;
-      const feeLamports = decimalString(tx.meta?.fee);
+      const feeValue = tx.meta?.fee;
+      const feeLamports = typeof feeValue === "string" && /^\d+$/.test(feeValue)
+        ? feeValue
+        : typeof feeValue === "number" && Number.isSafeInteger(feeValue) && feeValue >= 0
+          ? String(feeValue)
+          : null;
       const feeSol = feeLamports === null ? null : decimalDiv(feeLamports, "1000000000", 9);
       const feeUsd = await feeValueUsd(feeSol, blockTime);
 
