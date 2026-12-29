@@ -4,73 +4,74 @@
 
 - Node.js 22 or newer.
 - npm.
-- A Supabase project with Solana Web3 Auth enabled.
-- Helius API key for transaction history.
-- Birdeye API key for historical USD pricing used by downstream accounting and Alpha Call resolution.
+- A Neon PostgreSQL project.
+- Helius API key for Solana transaction history.
+- Birdeye API key for historical USD pricing used by accounting and Alpha Call resolution.
+- Optional Solscan Pro API key for independent transaction comparison.
+- PostgreSQL client tools (psql, pg_dump, pg_restore) for schema changes and one-time data import.
 
 ## Install
 
-```bash
-cp .env.example .env.local
-npm install
-```
+    cp .env.example .env.local
+    npm install
 
-Set the variables in `.env.local`. Do not commit this file.
+Set the variables in .env.local; do not commit this file.
 
 ## Environment
 
-```dotenv
-NEXT_PUBLIC_SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-SUPABASE_SERVICE_ROLE_KEY=
-HELIUS_API_KEY=
-BIRDEYE_API_KEY=
-CRON_SECRET=
-NEXT_PUBLIC_APP_URL=http://localhost:3000
-SUPABASE_DB_URL=
-TRADER_ARENA_BASE_URL=http://localhost:3000
-```
+    DATABASE_URL=postgresql://...-pooler.../trader_arena?sslmode=require
+    DATABASE_URL_UNPOOLED=postgresql://.../trader_arena?sslmode=require
+    HELIUS_API_KEY=
+    BIRDEYE_API_KEY=
+    SOLSCAN_API_KEY=
+    CRON_SECRET=
+    NEXT_PUBLIC_APP_URL=http://localhost:3000
 
-The current implementation uses Supabase JS as its only database access path. A direct `DATABASE_URL` is not required and is not read by the application.
+Use the pooled Neon hostname (-pooler) for the running Next.js application. Use the direct/unpooled URL for schema migrations, pg_dump and pg_restore. Neither database URL may have the NEXT_PUBLIC_ prefix or be shipped to browser code.
 
-## Database
+The app uses @neondatabase/serverless from server-only modules. The browser never connects directly to Neon.
 
-Apply migrations in lexical order using the Supabase CLI linked to the intended project:
+## Create and migrate the database
 
-```bash
-npx supabase login
-npx supabase link --project-ref YOUR_PROJECT_REF
-npx supabase db push
-```
+1. Create a Neon project and database.
+2. Copy the pooled and direct connection strings from Neon Console.
+3. Put them in DATABASE_URL and DATABASE_URL_UNPOOLED.
+4. Run:
 
-Review each SQL migration before applying it to a production project. Migrations are not automatically executed by `npm run dev`.
+    npm run db:push
+    npm run db:verify
+
+The migration runner applies files in db/migrations/ in lexical order and stores applied versions in public.schema_migrations. It takes a Postgres advisory lock and executes each migration transactionally.
+
+## Import existing data from the previous database (optional)
+
+If Trader Arena already has production data in the old Supabase Postgres project, use its direct Postgres connection string only as a temporary source:
+
+    SUPABASE_SOURCE_DB_URL='postgresql://...old-project...'     DATABASE_URL_UNPOOLED='postgresql://...neon-direct...'     bash scripts/import-supabase-data-to-neon.sh
+
+The script exports and restores data from the old public schema only. It does not import Supabase Auth users, Supabase storage, edge functions, RLS policies or Supabase-specific system schemas. The new SIWS flow authenticates wallets using the imported connected_wallets records and creates new Neon-backed sessions.
+
+The Neon target must already have the baseline schema and must not contain application profiles or tracked wallets. The import intentionally stops rather than overwriting existing Neon application data. Back up both databases first. If one address is linked to multiple legacy profiles, the import preserves those associations but the new login rejects that ambiguous address until the duplicate account links are manually reconciled.
+
+After import, deploy the Neon-backed application and run a complete wallet replay once to populate the transaction-normalization fields added by the new schema.
 
 ## Run
 
-```bash
-npm run dev
-```
+    npm run dev
 
 Open http://localhost:3000.
 
 ## Checks
 
-```bash
-npm run typecheck
-npm run lint
-npm test
-npm run build
-```
+    npm run typecheck
+    npm run lint
+    npm test
+    npm run build
 
 ## Background sync
 
-Configure `CRON_SECRET` and deploy the scheduled route described in `vercel.json`. The worker claims Postgres jobs and performs one provider page per invocation. Confirm that the hosting plan supports the configured cron frequency.
+Configure CRON_SECRET and deploy the scheduled route described in vercel.json. The worker claims rows from Neon using claim_wallet_sync_jobs and processes one Helius history page per invocation. Confirm that the hosting plan supports the configured cron frequency.
 
 ## Verification limits
 
-A successful local run requires real Supabase and Helius credentials. Do not treat the health endpoint's environment-variable presence checks as proof that remote services are reachable. Confirm a real wallet history request and inspect the persisted transactions before considering ingestion operational.
-
-
-## Accounting operations
-
-See [accounting-operations.md](accounting-operations.md) for the migration deployment, wallet backfill, Solscan evidence export, and data-quality verification runbook.
+The health endpoint reports the presence of configuration values, not successful remote connectivity. Confirm a real Neon query, SIWS sign-in, Helius history request and persisted transaction rows before considering the deployment operational.
