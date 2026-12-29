@@ -4,7 +4,7 @@ This runbook applies and verifies migrations 007, 008 and 009, backfills tracked
 
 ## Credentials
 
-Copy .env.example to .env.local and set NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, HELIUS_API_KEY, BIRDEYE_API_KEY, CRON_SECRET, SUPABASE_DB_URL, and TRADER_ARENA_BASE_URL. Keep the service-role key and Postgres URL server-side; never commit .env.local.
+Copy .env.example to .env.local and set NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, HELIUS_API_KEY, BIRDEYE_API_KEY, CRON_SECRET, SUPABASE_DB_URL, and TRADER_ARENA_BASE_URL. `SOLSCAN_API_KEY` is optional and is only needed for automated Solscan comparison. Keep the service-role key and Postgres URL server-side; never commit .env.local.
 
 SUPABASE_DB_URL is the Supabase Postgres direct connection string from the project database settings; do not use a transaction pooler URL for schema migrations. TRADER_ARENA_BASE_URL must point to a running/deployed version that contains this PR's normalization-aware sync-wallet worker, with the /api/jobs/sync endpoint and CRON_SECRET active. Do not run the full replay against an older deployment: it will not populate migration 009 normalization outcomes.
 
