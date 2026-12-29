@@ -9,6 +9,9 @@ begin
   if not exists (select 1 from supabase_migrations.schema_migrations where version = '202612290008') then
     raise exception 'Migration 008 is not recorded as applied.';
   end if;
+  if not exists (select 1 from supabase_migrations.schema_migrations where version = '202612290009') then
+    raise exception 'Migration 009 is not recorded as applied.';
+  end if;
   if to_regclass('public.accounting_reconciliation') is null then
     raise exception 'Migration 007 table public.accounting_reconciliation is missing.';
   end if;
@@ -26,6 +29,11 @@ begin
      or not exists (select 1 from information_schema.columns where table_schema='public' and table_name='position_lots' and column_name='source_leg_index') then
     raise exception 'Migration 008 leg-index columns are missing.';
   end if;
+  if not exists (select 1 from information_schema.columns where table_schema='public' and table_name='transactions' and column_name='normalization_status')
+     or not exists (select 1 from information_schema.columns where table_schema='public' and table_name='accounting_reconciliation' and column_name='unparsed_transaction_count')
+     or not exists (select 1 from information_schema.columns where table_schema='public' and table_name='trader_metrics' and column_name='unparsed_transactions_count') then
+    raise exception 'Migration 009 transaction normalization audit columns are missing.';
+  end if;
   if not exists (select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace
                  where n.nspname='public' and c.relname='realized_trade_matches' and c.relrowsecurity) then
     raise exception 'RLS is not enabled on public.realized_trade_matches.';
@@ -41,17 +49,23 @@ end $$;
 
 select 'migration_007' as check_name, version, name from supabase_migrations.schema_migrations where version='202612290007'
 union all
-select 'migration_008', version, name from supabase_migrations.schema_migrations where version='202612290008';
+select 'migration_008', version, name from supabase_migrations.schema_migrations where version='202612290008'
+union all
+select 'migration_009', version, name from supabase_migrations.schema_migrations where version='202612290009';
 
 select w.address,
   count(*) filter (where s.kind='swap') as unsupported_swaps,
   count(*) filter (where s.kind in ('buy','sell') and s.quote_value_usd is null) as buy_sell_missing_usd_quote,
-  count(*) filter (where s.kind in ('buy','sell') and s.fee_usd is null) as buy_sell_missing_fee
-from public.tracked_wallets w left join public.swaps s on s.wallet_id=w.id
+  count(*) filter (where s.kind in ('buy','sell') and s.fee_usd is null) as buy_sell_missing_fee,
+  count(distinct t.id) filter (where t.succeeded=true and t.normalization_status <> 'normalized') as successful_transactions_not_normalized
+from public.tracked_wallets w
+left join public.swaps s on s.wallet_id=w.id
+left join public.transactions t on t.wallet_id=w.id
 group by w.id,w.address
 having count(*) filter (where s.kind='swap')>0
    or count(*) filter (where s.kind in ('buy','sell') and s.quote_value_usd is null)>0
    or count(*) filter (where s.kind in ('buy','sell') and s.fee_usd is null)>0
+   or count(distinct t.id) filter (where t.succeeded=true and t.normalization_status <> 'normalized')>0
 order by unsupported_swaps desc, buy_sell_missing_usd_quote desc limit 100;
 
 select w.address,p.mint,p.quantity,p.known_cost_basis_usd,p.unknown_basis_quantity,
@@ -80,3 +94,18 @@ from public.transactions t join public.tracked_wallets w on w.id=t.wallet_id
 left join public.swaps s on s.transaction_id=t.id
 where t.succeeded=true and s.id is null
 order by t.block_time desc nulls last limit 200;
+
+select
+  w.address,
+  t.signature,
+  t.block_time,
+  t.normalization_status,
+  t.normalization_reason,
+  'https://solscan.io/tx/' || t.signature as solscan_url
+from public.transactions t
+join public.tracked_wallets w on w.id=t.wallet_id
+where t.succeeded=true
+  and t.normalization_status <> 'normalized'
+order by t.block_time desc nulls last
+limit 500;
+
