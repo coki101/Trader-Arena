@@ -34,6 +34,18 @@ export function WalletConnect() {
     return () => controller.abort();
   }, [wallet?.account.address]);
 
+  useEffect(() => {
+    if (!supabase || !user || !wallet) return;
+    void supabase.from("connected_wallets").upsert({
+      user_id: user.id,
+      wallet_address: wallet.account.address.toString(),
+      provider: wallet.wallet.name,
+      verified_at: new Date().toISOString(),
+    }, { onConflict: "user_id,wallet_address" }).then(({ error }) => {
+      if (error) setNotice("Wallet is authenticated, but could not be saved to the connected-wallet list.");
+    });
+  }, [supabase, user?.id, wallet?.account.address]);
+
   async function handleSignIn() {
     if (!supabase || !wallet || busy.current) return;
     const controller = lifecycle.current;
