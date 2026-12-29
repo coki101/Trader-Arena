@@ -59,6 +59,10 @@ export async function valueWalletPortfolio(
   for (const position of open) {
     knownCostBasisUsd = decimalAdd(knownCostBasisUsd, position.knownCostBasisUsd);
     unknownBasisQuantity = decimalAdd(unknownBasisQuantity, position.unknownBasisQuantity);
+    if (decimalCompare(position.unknownBasisQuantity, "0") > 0) {
+      warnings.push(`Unknown acquisition cost: ${position.mint}`);
+    }
+
     const price = prices.get(position.mint);
 
     if (!price) {
@@ -99,17 +103,17 @@ export async function valueWalletPortfolio(
       source: price.source,
     });
 
-    if (decimalCompare(position.unknownBasisQuantity, "0") > 0) {
-      warnings.push(`Unknown acquisition cost: ${position.mint}`);
-    }
   }
 
   const valuationStatus = open.length === 0
     ? "unavailable"
     : unpricedPositionCount === 0 ? "complete" : prices.size === 0 ? "unavailable" : "partial";
   const snapshotDay = observedAt.slice(0, 10);
-  const snapshotTotalValue = open.length === 0 || prices.size === 0 ? null : totalValueUsd;
-  const snapshotUnrealizedPnl = open.length === 0 || prices.size === 0 ? null : unrealizedPnlUsd;
+  // A partial sum is not a portfolio total. Expose totals only when every open
+  // position has a fresh price; incomplete attempts preserve only a prior
+  // complete snapshot.
+  const snapshotTotalValue = valuationStatus === "complete" ? totalValueUsd : null;
+  const snapshotUnrealizedPnl = valuationStatus === "complete" ? unrealizedPnlUsd : null;
 
   // Persist current marks, metadata, observations and the snapshot atomically.
   // Three batched writes replace the previous per-position network round-trips.
@@ -165,17 +169,17 @@ export async function valueWalletPortfolio(
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
        on conflict (wallet_id, snapshot_day) do update set
          captured_at = case
-           when excluded.total_value_usd is not null
-             and (excluded.valuation_status = 'complete' or existing.valuation_status <> 'complete')
-           then excluded.captured_at else existing.captured_at end,
+           when excluded.valuation_status = 'complete' then excluded.captured_at
+           when existing.valuation_status = 'complete' then existing.captured_at
+           else excluded.captured_at end,
          total_value_usd = case
-           when excluded.total_value_usd is not null
-             and (excluded.valuation_status = 'complete' or existing.valuation_status <> 'complete')
-           then excluded.total_value_usd else existing.total_value_usd end,
+           when excluded.valuation_status = 'complete' then excluded.total_value_usd
+           when existing.valuation_status = 'complete' then existing.total_value_usd
+           else null end,
          unrealized_pnl_usd = case
-           when excluded.unrealized_pnl_usd is not null
-             and (excluded.valuation_status = 'complete' or existing.valuation_status <> 'complete')
-           then excluded.unrealized_pnl_usd else existing.unrealized_pnl_usd end,
+           when excluded.valuation_status = 'complete' then excluded.unrealized_pnl_usd
+           when existing.valuation_status = 'complete' then existing.unrealized_pnl_usd
+           else null end,
          realized_pnl_usd = excluded.realized_pnl_usd,
          known_cost_basis_usd = excluded.known_cost_basis_usd,
          unknown_basis_quantity = excluded.unknown_basis_quantity,
@@ -189,7 +193,7 @@ export async function valueWalletPortfolio(
         realizedPnlUsd,
         snapshotUnrealizedPnl,
         knownCostBasisUsd, unknownBasisQuantity, unpricedPositionCount,
-        valuationStatus, "portfolio-valuation-v3-batched",
+        valuationStatus, "portfolio-valuation-v4-complete-only-totals",
         JSON.stringify({
           requestedAt: observedAt,
           priceProvider: "dexscreener",
@@ -197,6 +201,7 @@ export async function valueWalletPortfolio(
           totalOpenPositions: open.length,
           warnings,
           quoteTimestampSemantics: "provider-fetch-time",
+          totalValueSemantics: "complete-only",
         }),
       ],
     );

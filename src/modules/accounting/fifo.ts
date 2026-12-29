@@ -7,7 +7,6 @@ import {
   decimalMin,
   decimalMul,
   decimalSub,
-  decimalToNumber,
   type DecimalInput,
 } from "@/lib/decimal";
 
@@ -131,9 +130,8 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
   let grossLossUsd = ZERO;
   let closedTrades = 0;
   let wins = 0;
-  let equity = ZERO;
-  let peak = ZERO;
-  let maxDrawdownPct = 0;
+  // Portfolio drawdown is unavailable here: this replay lacks a complete
+  // historical equity and capital-flow series.
   let unmatchedSaleQuantity = ZERO;
   let unknownBasisSoldQuantity = ZERO;
   let unmatchedTransferOutQuantity = ZERO;
@@ -314,14 +312,6 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
       closedTrades += 1;
       fullyPricedTrades += 1;
       if (decimalCompare(salePnl, ZERO) > 0) wins += 1;
-      equity = decimalAdd(equity, salePnl);
-      if (decimalCompare(equity, peak) > 0) peak = equity;
-      if (decimalCompare(peak, ZERO) > 0) {
-        const drawdown = decimalToNumber(decimalDiv(decimalSub(peak, equity), peak));
-        maxDrawdownPct = Math.max(maxDrawdownPct, drawdown);
-      } else if (decimalCompare(equity, ZERO) < 0) {
-        maxDrawdownPct = 1;
-      }
     }
 
     if (fullyKnownAndPriced) {
@@ -384,7 +374,7 @@ export function calculateFifo(input: AccountingTrade[]): FifoResult {
     closedTrades,
     wins,
     winRate: closedTrades > 0 ? wins / closedTrades : null,
-    maxDrawdownPct: closedTrades > 0 ? maxDrawdownPct : null,
+    maxDrawdownPct: null,
     eligibleTrades,
     fullyPricedTrades,
     coverageRatio: eligibleTrades > 0 ? fullyPricedTrades / eligibleTrades : 0,

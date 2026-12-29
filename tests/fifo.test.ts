@@ -32,6 +32,18 @@ describe("FIFO accounting", () => {
     });
   });
 
+  it("does not mislabel realized-PnL drawdown as portfolio-equity drawdown", () => {
+    const result = calculateFifo([
+      buy("drawdown-buy-1", "10", "100", 1),
+      sell("drawdown-sell-1", "10", "150", 2),
+      buy("drawdown-buy-2", "10", "100", 3),
+      sell("drawdown-sell-2", "10", "50", 4),
+    ]);
+    expect(result.realizedPnlUsd).toBe("0");
+    expect(result.closedTrades).toBe(2);
+    expect(result.maxDrawdownPct).toBeNull();
+  });
+
   it("does not turn a sale without known acquisition basis into a zero-cost win", () => {
     const result = calculateFifo([buy("airdrop", 100, null, 1), sell("sale", 100, 500, 2)]);
     expect(result.realizedPnlUsd).toBe("0");

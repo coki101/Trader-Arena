@@ -1,7 +1,7 @@
 import { decimalToNumber } from "@/lib/decimal";
 import type { FifoResult } from "@/modules/accounting/fifo";
 
-export const REPUTATION_MODEL_VERSION = "2026-12-29-v2";
+export const REPUTATION_MODEL_VERSION = "2026-12-29-v3";
 export const MIN_CLOSED_TRADES = 20;
 export const MIN_DATA_COVERAGE = 0.9;
 
@@ -47,13 +47,27 @@ export function scoreTrader(result: FifoResult): ReputationResult {
     };
   }
 
+  if (result.maxDrawdownPct === null || !Number.isFinite(result.maxDrawdownPct) ||
+      result.maxDrawdownPct < 0 || result.maxDrawdownPct > 1) {
+    return {
+      modelVersion: REPUTATION_MODEL_VERSION,
+      eligible: false,
+      score: null,
+      confidence,
+      performanceScore: null,
+      riskScore: null,
+      consistencyScore: null,
+      reason: "Portfolio-equity drawdown is unavailable; a complete equity and capital-flow history is required for risk scoring.",
+    };
+  }
+
   const realizedPnl = decimalToNumber(result.realizedPnlUsd);
   const realizedCostBasis = decimalToNumber(result.realizedCostBasisUsd);
   const roi = realizedCostBasis > 0 ? realizedPnl / realizedCostBasis : 0;
   const performanceScore = clamp(50 + roi * 25);
   const profitFactor = result.profitFactor === null ? 3 : result.profitFactor;
   const consistencyScore = clamp((result.winRate ?? 0) * 100);
-  const riskScore = clamp(100 - (result.maxDrawdownPct ?? 1) * 100);
+  const riskScore = clamp(100 - result.maxDrawdownPct * 100);
   const profitFactorScore = clamp((Math.min(profitFactor, 3) / 3) * 100);
   const score = Math.round(
     performanceScore * 0.35 +
