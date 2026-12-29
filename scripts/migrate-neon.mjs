@@ -1,13 +1,25 @@
 import { loadEnvConfig } from "@next/env";
 import { Pool } from "@neondatabase/serverless";
 import { readdir, readFile } from "node:fs/promises";
-import { resolve, basename } from "node:path";
+import { basename, resolve } from "node:path";
 
 loadEnvConfig(process.cwd());
 
 const connectionString = process.env.DATABASE_URL_UNPOOLED;
 const verifyOnly = process.argv.includes("--verify");
 const migrationDir = resolve(process.cwd(), "db/migrations");
+
+const requiredSql = `
+  select
+    to_regclass('public.profiles') is not null as profiles,
+    to_regclass('public.tracked_wallets') is not null as tracked_wallets,
+    to_regclass('public.transactions') is not null as transactions,
+    to_regclass('public.realized_trade_matches') is not null as realized_trade_matches,
+    to_regclass('public.accounting_reconciliation') is not null as accounting_reconciliation,
+    to_regclass('public.wallet_sessions') is not null as wallet_sessions,
+    to_regprocedure('public.claim_wallet_sync_jobs(integer)') is not null as claim_jobs_rpc,
+    to_regprocedure('public.replace_wallet_accounting(uuid,jsonb,jsonb,jsonb)') is not null as accounting_rpc
+`;
 
 if (!connectionString) {
   console.error("Set DATABASE_URL_UNPOOLED to the direct Neon connection string. Do not use the pooled URL for schema migrations.");
@@ -27,7 +39,7 @@ if (!connectionString) {
     `);
 
     const files = (await readdir(migrationDir))
-      .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
+      .filter((name) => /^\\d+_[a-z0-9_-]+\\.sql$/i.test(name))
       .sort((a, b) => a.localeCompare(b));
 
     if (!files.length) throw new Error("No SQL migrations found in db/migrations.");
@@ -36,15 +48,7 @@ if (!connectionString) {
     const applied = new Set(appliedRows.rows.map((row) => row.version));
     const pending = files.filter((file) => !applied.has(file.split("_")[0]));
 
-    if (verifyOnly) {
-      console.log(JSON.stringify({
-        database: new URL(connectionString).host,
-        appliedMigrations: files.length - pending.length,
-        pendingMigrations: pending.map((file) => basename(file)),
-        ready: pending.length === 0,
-      }, null, 2));
-      if (pending.length) process.exitCode = 1;
-    } else {
+    if (!verifyOnly) {
       for (const file of pending) {
         const version = file.split("_")[0];
         const sql = await readFile(resolve(migrationDir, file), "utf8");
@@ -62,28 +66,26 @@ if (!connectionString) {
           throw error;
         }
       }
-
-      const required = await client.query(`
-        select
-          to_regclass('public.profiles') is not null as profiles,
-          to_regclass('public.tracked_wallets') is not null as tracked_wallets,
-          to_regclass('public.transactions') is not null as transactions,
-          to_regclass('public.realized_trade_matches') is not null as realized_trade_matches,
-          to_regclass('public.accounting_reconciliation') is not null as accounting_reconciliation,
-          to_regclass('public.wallet_sessions') is not null as wallet_sessions,
-          to_regprocedure('public.claim_wallet_sync_jobs(integer)') is not null as claim_jobs_rpc,
-          to_regprocedure('public.replace_wallet_accounting(uuid,jsonb,jsonb,jsonb)') is not null as accounting_rpc
-      `);
-      const check = required.rows[0];
-      const ready = Object.values(check).every(Boolean);
-      console.log(JSON.stringify({
-        database: new URL(connectionString).host,
-        appliedNow: pending.map((file) => basename(file)),
-        checks: check,
-        ready,
-      }, null, 2));
-      if (!ready) process.exitCode = 1;
     }
+
+    const required = await client.query(requiredSql);
+    const checks = required.rows[0] ?? {};
+    const missingObjects = Object.entries(checks)
+      .filter(([, present]) => present !== true)
+      .map(([name]) => name);
+    const ready = pending.length === 0 && missingObjects.length === 0;
+
+    console.log(JSON.stringify({
+      database: new URL(connectionString).host,
+      mode: verifyOnly ? "verify-only" : "apply-and-verify",
+      appliedNow: verifyOnly ? [] : pending.map((file) => basename(file)),
+      migrationsPending: verifyOnly ? pending.map((file) => basename(file)) : [],
+      checks,
+      missingObjects,
+      ready,
+    }, null, 2));
+
+    if (!ready) process.exitCode = 1;
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
