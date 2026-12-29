@@ -87,3 +87,12 @@ Ordinary token transfers are not purchases or sales. Token-to-token swaps, unpri
 ## License
 
 Application code is MIT. Reused components and exact upstream revisions are documented in THIRD_PARTY_NOTICES.md.
+
+
+### Accounting verification
+
+- `npm run db:push` — apply pending Supabase migrations and verify 007/008/009.
+- `npm run accounting:verify` — probe the accounting schema and atomic RPC.
+- `npm run accounting:full-backfill` — replay tracked wallet history after migration 009.
+- `npm run accounting:audit` — export data-quality and Solscan evidence reports.
+- `npm run accounting:verify-chain` — compare raw Helius balances/fees and FIFO PnL arithmetic.
