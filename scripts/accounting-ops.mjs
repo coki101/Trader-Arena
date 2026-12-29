@@ -1,4 +1,5 @@
 import { loadEnvConfig } from "@next/env";
+import { randomUUID } from "node:crypto";
 import { Pool } from "@neondatabase/serverless";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -88,7 +89,7 @@ async function verify() {
   if (report.ready) {
     const probe = await rows(
       "select public.replace_wallet_accounting($1::uuid,$2::jsonb,$3::jsonb,$4::jsonb) as result",
-      [ "00000000-0000-4000-8000-000000000001", "[]", "[]", "[]" ],
+      [randomUUID(), "[]", "[]", "[]"],
     );
     console.log("Atomic accounting function no-op probe: accepted.");
     void probe;
