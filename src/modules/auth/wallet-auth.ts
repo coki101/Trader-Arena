@@ -2,6 +2,10 @@ import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { createSignInMessage } from "@solana/wallet-standard-util";
 import type { AppSolanaClient } from "@/lib/solana/client";
 
+// Derived from Solana Foundation's community/supabase-auth wallet-auth.ts
+// (MIT; upstream commit f4db6e9e48f07d09ae03b90ab11d53269015f752).
+// Adapted for Trader Arena; see THIRD_PARTY_NOTICES.md.
+
 type SupabaseAuth = SupabaseClient["auth"];
 const pendingAuth = new WeakMap<SupabaseAuth, Promise<void>>();
 
