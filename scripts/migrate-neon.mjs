@@ -39,7 +39,7 @@ if (!connectionString) {
     `);
 
     const files = (await readdir(migrationDir))
-      .filter((name) => /^\\d+_[a-z0-9_-]+\\.sql$/i.test(name))
+      .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
       .sort((a, b) => a.localeCompare(b));
 
     if (!files.length) throw new Error("No SQL migrations found in db/migrations.");
