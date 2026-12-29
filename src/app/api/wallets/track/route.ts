@@ -44,14 +44,24 @@ export async function POST(request: NextRequest) {
     if (watchlistError) throw new Error(watchlistError.message);
 
     if (wallet.sync_status !== "synced") {
-      const { error: jobError } = await db.from("ingestion_jobs").insert({
-        wallet_id: wallet.id,
-        job_type: "wallet_sync",
-        status: "queued",
-        attempts: 0,
-        progress: {},
-      });
-      if (jobError) throw new Error(jobError.message);
+      const { data: activeJobs, error: activeJobError } = await db
+        .from("ingestion_jobs")
+        .select("id")
+        .eq("wallet_id", wallet.id)
+        .eq("job_type", "wallet_sync")
+        .in("status", ["queued", "processing"])
+        .limit(1);
+      if (activeJobError) throw new Error(activeJobError.message);
+      if (!activeJobs?.length) {
+        const { error: jobError } = await db.from("ingestion_jobs").insert({
+          wallet_id: wallet.id,
+          job_type: "wallet_sync",
+          status: "queued",
+          attempts: 0,
+          progress: {},
+        });
+        if (jobError) throw new Error(jobError.message);
+      }
     }
 
     return NextResponse.json({
