@@ -414,11 +414,11 @@ async function verifyChain() {
         reason: "One or more FIFO match amounts are missing or exceed 18-decimal precision.",
       };
     }
-    const scale = 10n ** 18n;
+    const scale = 10n ** 24n;
     const expectedBasis = (unitCost * quantity) / scale;
     const expectedNet = grossProceeds - exitFee;
     const expectedPnl = expectedNet - costBasis;
-    // NUMERIC(38,12) storage rounds amounts at 12 decimal places.
+    // Match money at 24 decimals; NUMERIC(38,18) columns round to 18 decimals.
     const near = (left, right) => (left >= right ? left - right : right - left) <= 1000000n;
     const basisOk = near(expectedBasis, costBasis);
     const netOk = near(expectedNet, netProceeds);
