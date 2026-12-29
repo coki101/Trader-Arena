@@ -1,10 +1,11 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import "server-only";
 import { Pool } from "@neondatabase/serverless";
 import { env } from "@/env";
 
 type NeonClient = Awaited<ReturnType<Pool["connect"]>>;
 
-interface DbRow { [column: string]: unknown; }
+interface DbRow { [column: string]: any; }
 
 declare global {
   // eslint-disable-next-line no-var
